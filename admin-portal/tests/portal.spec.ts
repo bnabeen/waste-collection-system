@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { mockApi } from './mockApi';
+
+test.beforeEach(async ({ page }) => { await mockApi(page); });
 
 test('all seven pages render with local SVGs and no browser errors', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -67,12 +70,18 @@ test('route selection and vehicle assignment', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Optimized (demo)', exact: true })).toBeDisabled();
 });
 
-test('staff creation, permissions and settings persist', async ({ page }) => {
+test('staff invitation, permissions and settings persist', async ({ page }) => {
   await page.goto('/users');
+  await expect(page.getByRole('cell', { name: 'Resident 01', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '+ Add staff account', exact: true }).click();
   await page.getByLabel('Name / team').fill('Team 04');
-  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.getByLabel('Email').fill('team04@safairoute.local');
+  await page.getByRole('button', { name: 'Create invitation' }).click();
+  await expect(page.getByRole('textbox', { name: 'Invitation link' })).toHaveValue(/\/invite\//);
+  await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('cell', { name: 'Team 04', exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Invited', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Select Resident 01' }).click();
   await page.getByRole('button', { name: 'Edit permissions' }).click();
   await page.getByLabel('Account status').selectOption('Suspended');
   await page.getByRole('button', { name: 'Save changes' }).click();
@@ -94,7 +103,7 @@ test('keyboard dialog traps focus, cancels and returns focus', async ({ page }) 
   await trigger.click();
   await expect(page.getByLabel('Name / team')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('button', { name: 'Save changes' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Create invitation' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(trigger).toBeFocused();
