@@ -1,6 +1,8 @@
 # SmartWaste admin portal
 
-A runnable React + TypeScript frontend based on the supplied Smart Waste Collection System Figma file. All seven admin screens are implemented. Everything runs locally; Docker, PostgreSQL and a backend are not required.
+A runnable React + TypeScript frontend based on the supplied Smart Waste Collection System Figma file. All seven admin screens are implemented.
+
+**Sign-in and the Users page are connected to the SafaiRoute API** (`../backend`, see its README): start the backend first. Users lists every account — residents who registered in the mobile app, invited staff and administrators — and refreshes every 15 seconds. Admins invite staff (an invitation link is shown to share), change role and ward, and suspend or reactivate accounts. Invited staff open the link at `/invite/<token>` to set a password. The other pages still use local demo data.
 
 ## Run on Windows
 
@@ -12,7 +14,7 @@ npm ci
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. Stop with Ctrl+C. The installed Node 22.13.1 is supported; use Node 22.12+ or a newer supported LTS release. Dependencies are pinned by `package-lock.json`. Inter font files and all Figma SVGs are bundled locally, so the running app does not depend on a font CDN or temporary Figma URLs.
+Open <http://127.0.0.1:5173> and sign in with the seeded admin account from `backend/README.md`. Vite proxies `/api` to `http://127.0.0.1:4000` (override with the `API_URL` environment variable). Stop with Ctrl+C. The installed Node 22.13.1 is supported; use Node 22.12+ or a newer supported LTS release. Dependencies are pinned by `package-lock.json`. Inter font files and all Figma SVGs are bundled locally, so the running app does not depend on a font CDN or temporary Figma URLs.
 
 ```powershell
 npm run typecheck
@@ -23,7 +25,7 @@ npm run build
 npm run preview
 ```
 
-Preview serves the production build at <http://127.0.0.1:4173>. Playwright starts its own development server and writes screenshots to `test-results/screenshots/`. Build output is in `dist/`.
+Preview serves the production build at <http://127.0.0.1:4173>. Playwright starts its own development server, replaces the API with an in-memory mock (`tests/mockApi.ts`) and writes screenshots to `test-results/screenshots/`. Build output is in `dist/`.
 
 ## Screens and interactions
 
