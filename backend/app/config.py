@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     seed_password: str | None = None
     # Report photos are stored here (private: served only through the API after a permission check).
     upload_dir: Path = BACKEND_DIR / "uploads"
+    # Road routing (OSRM, e.g. http://127.0.0.1:5000). Empty: distances are estimated (routing/distances.py).
+    osrm_url: str | None = None
+    # How long OR-Tools may search for a better route, in seconds.
+    routing_time_limit_s: float = 2.0
 
     @property
     def allowed_origins(self) -> list[str]:

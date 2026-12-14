@@ -298,3 +298,145 @@ class VehiclePosition(Base):
     received_at: Mapped[datetime] = _created_at()
     accepted: Mapped[bool] = mapped_column()
     reject_reason: Mapped[str | None] = mapped_column(String(20))
+
+
+LineString = Geometry("LINESTRING", srid=4326, spatial_index=False)
+
+
+class Vehicle(Base):
+    """A collection vehicle (proposal §5.1.3 municipal; task T3). `depot` is where it starts without
+    GPS and where it unloads when full."""
+
+    __tablename__ = "vehicles"
+
+    id: Mapped[uuid.UUID] = _id()
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    service_area_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_areas.id"))
+    registration_number: Mapped[str] = mapped_column(String(20))
+    label: Mapped[str] = mapped_column(String(80))
+    capacity_kg: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="AVAILABLE")
+    driver_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    depot: Mapped[Any | None] = mapped_column(Point)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+
+    service_area: Mapped[ServiceArea] = relationship(lazy="joined")
+    driver: Mapped[User | None] = relationship(lazy="joined")
+
+
+class Route(Base):
+    """One vehicle's collection run (algorithm stages 3–5)."""
+
+    __tablename__ = "routes"
+
+    id: Mapped[uuid.UUID] = _id()
+    number: Mapped[int] = mapped_column(BigInteger, server_default=func.nextval("route_number_seq"))
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    service_area_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_areas.id"))
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("vehicles.id"))
+    driver_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(20), default="PROPOSED")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    shift_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    shift_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    capacity_kg: Mapped[int] = mapped_column(Integer)
+    settings: Mapped[Any] = mapped_column(JSONB, default=dict)
+    path: Mapped[Any | None] = mapped_column(LineString)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+
+    service_area: Mapped[ServiceArea] = relationship(lazy="joined")
+    vehicle: Mapped[Vehicle] = relationship(lazy="joined")
+    driver: Mapped[User] = relationship(foreign_keys=[driver_id], lazy="joined")
+    stops: Mapped[list["RouteStop"]] = relationship(order_by="RouteStop.sequence", back_populates="route")
+    revisions: Mapped[list["RouteRevision"]] = relationship(order_by="RouteRevision.revision")
+
+
+class RouteRevision(Base):
+    __tablename__ = "route_revisions"
+
+    id: Mapped[uuid.UUID] = _id()
+    route_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("routes.id", ondelete="CASCADE"))
+    revision: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(30))
+    incident_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("route_incidents.id", ondelete="SET NULL"))
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    start: Mapped[Any] = mapped_column(Point)
+    start_source: Mapped[str] = mapped_column(String(10))
+    distance_m: Mapped[float] = mapped_column(Float)
+    duration_s: Mapped[float] = mapped_column(Float)
+    load_kg: Mapped[float] = mapped_column(Float)
+    distance_source: Mapped[str] = mapped_column(String(10))
+    unassigned: Mapped[Any] = mapped_column(JSONB, default=list)
+    notes: Mapped[Any] = mapped_column(JSONB, default=list)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class RouteStop(Base):
+    __tablename__ = "route_stops"
+
+    id: Mapped[uuid.UUID] = _id()
+    route_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("routes.id", ondelete="CASCADE"))
+    revision: Mapped[int] = mapped_column(Integer)
+    sequence: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(10), default="COLLECT")
+    label: Mapped[str] = mapped_column(String(160))
+    location: Mapped[Any] = mapped_column(Point)
+    demand_kg: Mapped[float] = mapped_column(Float)
+    priority: Mapped[float] = mapped_column(Float)
+    service_s: Mapped[float] = mapped_column(Float)
+    leg_distance_m: Mapped[float] = mapped_column(Float)
+    leg_duration_s: Mapped[float] = mapped_column(Float)
+    planned_arrival: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(10), default="PENDING")
+    arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    collected_kg: Mapped[float | None] = mapped_column(Float)
+    note: Mapped[str | None] = mapped_column(String(500))
+
+    route: Mapped[Route] = relationship(back_populates="stops")
+    items: Mapped[list["RouteStopItem"]] = relationship(lazy="selectin")
+
+
+class RouteStopItem(Base):
+    __tablename__ = "route_stop_items"
+
+    id: Mapped[uuid.UUID] = _id()
+    stop_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("route_stops.id", ondelete="CASCADE"))
+    report_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"))
+    location_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collection_locations.id", ondelete="CASCADE"))
+    demand_kg: Mapped[float] = mapped_column(Float)
+    priority: Mapped[float] = mapped_column(Float)
+    reserved: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class RouteIncident(Base):
+    """A problem on the road reported by a driver or staff, or detected by the system (stage 5)."""
+
+    __tablename__ = "route_incidents"
+
+    id: Mapped[uuid.UUID] = _id()
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    service_area_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_areas.id"))
+    route_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("routes.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(30))
+    reported_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str | None] = mapped_column(String(500))
+    location: Mapped[Any | None] = mapped_column(Point)
+    radius_m: Mapped[float | None] = mapped_column(Float)
+    delay_minutes: Mapped[int | None] = mapped_column(Integer)
+    load_percent: Mapped[int | None] = mapped_column(Integer)
+    report_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reports.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(10), default="OPEN")
+    outcome: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = _created_at()
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    reported_by: Mapped[User | None] = relationship(lazy="joined")

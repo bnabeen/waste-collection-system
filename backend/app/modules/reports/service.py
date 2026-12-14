@@ -208,7 +208,10 @@ def list_reports(
         # The priority list (input to route planning): verified, open reports, highest score first.
         assert_any_role(auth, ["ADMIN", "SUPERVISOR"])
         query = query.where(Report.status.in_(SCORED_STATUSES))
-    items = [_dto(r, lat, lng, staff=staff, missed=missed) for r, lat, lng, missed in _with_point(db, query)]
+    rows = _with_point(db, query)
+    items = [_dto(r, lat, lng, staff=staff, missed=missed) for r, lat, lng, missed in rows]
+    if staff:
+        _add_routes(db, items, [r.id for r, *_ in rows])
     if by_priority:
         items.sort(key=lambda r: (-r["priority"]["score"], r["createdAt"]))
     return items
@@ -222,7 +225,19 @@ def get_report(db: Session, auth: AuthContext, report_id: uuid.UUID) -> dict:
     if not can_view(auth, report):
         raise not_found("Report not found.")  # do not reveal that someone else's report exists
     staff = has_role(auth, ["ADMIN", "SUPERVISOR"], report.service_area_id)
-    return _dto(report, lat, lng, staff=staff, history=True, missed=missed)
+    data = _dto(report, lat, lng, staff=staff, history=True, missed=missed)
+    if staff:
+        _add_routes(db, [data], [report.id])
+    return data
+
+
+def _add_routes(db: Session, items: list[dict], ids: list[uuid.UUID]) -> None:
+    """Staff view: the live collection route each report is on, if any."""
+    from ..routing.service import route_of_reports  # routing imports this module, so import late
+
+    routes = route_of_reports(db, ids)
+    for item, report_id in zip(items, ids, strict=True):
+        item["route"] = routes.get(report_id)
 
 
 

@@ -4,7 +4,8 @@ The test ward has a single collection zone: a circle of 1 km radius around Aksha
 (OpenStreetMap, 27.697516 N, 85.3674499 E). Every other ward and zone in the organization is
 switched off (active = false, nothing is deleted), and staff and residents who belonged to a
 switched-off ward are moved to the test ward. Seeds one ADMIN, two COLLECTORS and one RESIDENT
-(home inside the circle). Passwords come from SEED_PASSWORD in .env (development only).
+(home inside the circle), and two collection vehicles, one per collector, starting from a test depot
+inside the circle. Passwords come from SEED_PASSWORD in .env (development only).
 Safe to run again.
 
 Run from backend/:  .venv\\Scripts\\python -m app.seed
@@ -18,7 +19,7 @@ from .config import get_settings
 from .db import SessionLocal
 from .lib.geo import SRID, point_sql, refresh_ward_boundary
 from .lib.security import hash_password
-from .models import CollectionLocation, Organization, RoleAssignment, ServiceArea, User, Zone
+from .models import CollectionLocation, Organization, RoleAssignment, ServiceArea, User, Vehicle, Zone
 
 ORG_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
 TEST_WARD = ("PEPSICOLA", "Sundarichowk, Pepsicola")
@@ -31,6 +32,12 @@ PEOPLE = [
     {"display_name": "Team 02 collector", "email": "collector@safairoute.local", "phone": "9800000002", "role": "COLLECTOR", "area": "TEST"},
     {"display_name": "Team 03 collector", "email": "collector-b@safairoute.local", "phone": "9800000003", "role": "COLLECTOR", "area": "TEST"},
     {"display_name": "Resident 01", "email": "resident@safairoute.local", "phone": "9800000001", "role": "RESIDENT", "area": "TEST"},
+]
+# Test depot: open ground about 550 m south-west of the school (inside the 1 km circle). Team assumption.
+DEPOT = (27.69300, 85.36420)
+VEHICLES = [
+    {"registration": "BA 1 KHA 1234", "label": "Tipper 1", "capacity_kg": 1500, "driver": "collector@safairoute.local"},
+    {"registration": "BA 1 KHA 5678", "label": "Tipper 2", "capacity_kg": 1000, "driver": "collector-b@safairoute.local"},
 ]
 
 
@@ -106,8 +113,21 @@ def main() -> None:
             home.service_area_id, home.zone_id = ward.id, zone.id
             home.address = "Sundarichowk, Pepsicola (test)"
             home.location = point_sql(*RESIDENT_HOME)
+
+        for v in VEHICLES:
+            vehicle = db.scalar(select(Vehicle).where(Vehicle.organization_id == ORG_ID, Vehicle.registration_number == v["registration"]))
+            driver = db.scalar(select(User).where(User.organization_id == ORG_ID, User.email == v["driver"]))
+            if vehicle is None:
+                vehicle = Vehicle(organization_id=ORG_ID, registration_number=v["registration"], status="AVAILABLE")
+                db.add(vehicle)
+            vehicle.service_area_id, vehicle.label, vehicle.capacity_kg = ward.id, v["label"], v["capacity_kg"]
+            vehicle.driver_id = driver.id if driver else None
+            vehicle.depot = point_sql(*DEPOT)
+            db.flush()
+        # Vehicles of switched-off wards follow their staff to the test ward.
+        db.execute(update(Vehicle).where(Vehicle.organization_id == ORG_ID, Vehicle.service_area_id != ward.id).values(service_area_id=ward.id))
         db.commit()
-    print(f"Seeded the test area {TEST_WARD[1]} (zone {TEST_ZONE[0]}, {RADIUS_M} m around Aksharaa School); other wards switched off; {len(PEOPLE)} accounts.")
+    print(f"Seeded the test area {TEST_WARD[1]} (zone {TEST_ZONE[0]}, {RADIUS_M} m around Aksharaa School); other wards switched off; {len(PEOPLE)} accounts, {len(VEHICLES)} vehicles.")
 
 
 if __name__ == "__main__":

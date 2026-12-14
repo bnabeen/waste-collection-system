@@ -86,7 +86,15 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
       title: `Verify ${r.reference}`, submitLabel: 'Verify report',
       note: 'Verified reports go into the priority list for route planning. Urgency is 30% of the priority score.',
       fields: [{ name: 'urgency', label: 'Urgency', value: URGENCY[2], options: URGENCY }],
-      submit: v => run(() => reportsApi.verify(r.id, { urgency: URGENCY.indexOf(v.urgency) + 1, expectedVersion: r.version }), `${r.reference} verified.`),
+      submit: async v => {
+        let routeNote = '';
+        await run(async () => {
+          const { report, routeUpdate } = await reportsApi.verify(r.id, { urgency: URGENCY.indexOf(v.urgency) + 1, expectedVersion: r.version });
+          if (routeUpdate) routeNote = ` High priority: added to live route ${routeUpdate.route.reference}. ${routeUpdate.summary}`;
+          return report;
+        }, `${r.reference} verified.`);
+        if (routeNote) notify(`${r.reference} verified.${routeNote}`);
+      },
     });
   }
   function reject(r: ApiReport) {
@@ -139,7 +147,7 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
     <DataTable label="Citizen reports" columns={columns} rows={rows} selected={r?.id} onSelect={row => setSelected(row.id)} rowLabel={row => row.reference} />
     {r && <Card className="detail report-detail">
       <h2>{r.reference} · {CATEGORY_LABEL[r.category] ?? r.category}</h2>
-      <p><strong>{STATUS_LABEL[r.status]}</strong>{r.urgency ? ` · urgency ${r.urgency}` : ''}{r.assignedTo ? ` · ${r.assignedTo.displayName}` : ''}</p>
+      <p><strong>{STATUS_LABEL[r.status]}</strong>{r.urgency ? ` · urgency ${r.urgency}` : ''}{r.assignedTo ? ` · ${r.assignedTo.displayName}` : ''}{r.route ? <> · on route <a href={`/routes?route=${r.route.id}`}>{r.route.reference}</a></> : ''}</p>
       <p>{r.description}</p>
       <p>{r.serviceArea.name}{r.zone ? ` · Zone ${r.zone.code}` : ''} · {r.location.source === 'GPS' ? `GPS ±${Math.round(r.location.accuracyM ?? 0)} m` : 'Home location'} · <a href={`https://www.openstreetmap.org/?mlat=${r.location.latitude}&mlon=${r.location.longitude}#map=18/${r.location.latitude}/${r.location.longitude}`} target="_blank" rel="noreferrer">{r.location.latitude.toFixed(5)}, {r.location.longitude.toFixed(5)}</a></p>
       <p>Waste: {AMOUNT_LABEL[r.wasteAmount]} · taken {when(r.capturedAt)} · received {when(r.createdAt)}{r.reporter ? ` · by ${r.reporter.displayName}${r.reporter.phone ? ` (${r.reporter.phone})` : ''}` : ''}</p>

@@ -72,13 +72,71 @@ test('pages without a backend module show no sample data', async ({ page }) => {
     await expect(page.getByRole('table')).toHaveCount(0);
   }
   await page.goto('/routes');
-  await expect(page.getByRole('heading', { name: 'Not built yet' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Not built yet' })).toHaveCount(0);
+  await expect(page.getByText('No routes yet. Generate one above.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Live vehicle tracking' })).toBeVisible();
   // Sample records saved by earlier builds are cleared.
   await page.evaluate(() => localStorage.setItem('smartwaste-demo-v1', '{}'));
   await page.goto('/');
   await expect(page.getByRole('link', { name: /^Reports · / })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('smartwaste-demo-v1'))).toBeNull();
+});
+
+test('routes: plan from waiting demand, publish, re-plan after a delay, reorder and cancel', async ({ page }) => {
+  await page.goto('/routes');
+  await expect(page.getByText('1 verified request waiting and 1 household, grouped into 1 collection point.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Waiting demand: 2 points in 1 collection points.' })).toBeVisible();
+  await expect(page.getByLabel('Vehicle', { exact: true })).toContainText('BA 1 KHA 1234 · 1500 kg · Team 02 collector');
+  await page.getByRole('button', { name: 'Generate route' }).click();
+  await expect(page.locator('.toast')).toContainText('RT-0001 proposed: 2 stops');
+  const detail = page.locator('.route-detail');
+  await expect(detail.getByRole('heading', { name: 'RT-0001 · Proposed (not sent)' })).toBeVisible();
+  await expect(detail.getByRole('list', { name: 'Stops of RT-0001' }).getByRole('listitem')).toHaveCount(2);
+  await expect(detail).toContainText('estimated distances (no road-routing service configured)');
+  await expect(detail.getByRole('region', { name: /Map of RT-0001: 2 stops/ })).toBeVisible();
+
+  await detail.getByRole('button', { name: 'Publish to driver' }).click();
+  await expect(detail.getByRole('heading', { name: 'RT-0001 · Sent to driver' })).toBeVisible();
+  await expect(page.getByText('0 verified requests waiting and 0 households')).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Vehicles', exact: true })).toContainText('RT-0001 · Sent to driver', { timeout: 20_000 });
+
+  await detail.getByRole('button', { name: 'Delay' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Report a delay' });
+  await dialog.getByLabel('Held up for (minutes)').fill('25');
+  await dialog.getByLabel('What happened').fill('Traffic jam');
+  await dialog.getByRole('button', { name: 'Re-plan' }).click();
+  await expect(detail).toContainText('Revision 2 · Significant delay');
+  await expect(detail).toContainText('Planned from 25 minutes from now because of the reported delay.');
+  await expect(detail).toContainText('“Traffic jam”');
+
+  await detail.getByRole('button', { name: 'Edit stop order' }).click();
+  await detail.getByRole('button', { name: 'Move Home of Resident 01 earlier' }).click();
+  await detail.getByRole('button', { name: 'Save order' }).click();
+  await expect(detail.getByRole('listitem').first()).toContainText('Home of Resident 01');
+  await expect(detail).toContainText('Revision 3 · Edited by staff');
+
+  await detail.getByRole('button', { name: 'Cancel route' }).click();
+  await page.getByRole('dialog', { name: 'Cancel RT-0001?' }).getByRole('button', { name: 'Cancel route' }).click();
+  await expect(detail.getByRole('heading', { name: 'RT-0001 · Cancelled' })).toBeVisible();
+  await expect(page.getByText('1 verified request waiting and 1 household')).toBeVisible();
+});
+
+test('vehicles can be added with a depot and a clear error for duplicates', async ({ page }) => {
+  await page.goto('/routes');
+  await page.getByRole('button', { name: 'Add vehicle' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add a vehicle' });
+  await dialog.getByLabel('Registration number').fill('ba 2 kha 9999');
+  await dialog.getByLabel('Name').fill('Tipper 3');
+  await dialog.getByLabel('Capacity (kg)').fill('800');
+  await dialog.getByLabel('Depot (latitude, longitude)').fill('27.674, 85.334');
+  await dialog.getByRole('button', { name: 'Add vehicle' }).click();
+  await expect(page.locator('.toast')).toContainText('BA 2 KHA 9999 added.');
+  await expect(page.getByRole('table', { name: 'Vehicles', exact: true })).toContainText('BA 2 KHA 9999');
+  await page.getByRole('button', { name: 'Add vehicle' }).click();
+  await dialog.getByLabel('Registration number').fill('BA 1 KHA 1234');
+  await dialog.getByLabel('Name').fill('Copy');
+  await dialog.getByRole('button', { name: 'Add vehicle' }).click();
+  await expect(page.locator('.toast')).toContainText('Another vehicle already has this registration number.');
 });
 
 test('live tracking lists the sharing vehicle and explains dropped GPS readings', async ({ page }) => {
