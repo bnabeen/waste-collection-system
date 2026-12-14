@@ -1,17 +1,23 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AppHeader, AppText, Button, EmptyState, HeroCard, ListItemCard, Screen, StatusChip, TextLink } from '@/components/ui';
-import { reportStatusLabel } from '@/lib/status';
+import { categoryLabel, reportStatusLabel } from '@/lib/status';
 import { NEXT_COLLECTION, RESIDENT } from '@/mocks/data';
-import { useAppStore } from '@/store/appStore';
+import { actions, kathmanduDate, useAppStore } from '@/store/appStore';
 import { spacing } from '@/theme/theme';
 
 /** Figma "Resident / Home" (1:122). */
 export default function ResidentHome() {
   const reports = useAppStore((s) => s.reports);
   const ward = useAppStore((s) => s.user?.serviceArea?.name) ?? RESIDENT.ward;
-  const latest = reports[0];
+  const latest = reports?.[0];
+  useFocusEffect(
+    useCallback(() => {
+      actions.loadReports();
+    }, []),
+  );
 
   return (
     <Screen>
@@ -31,8 +37,8 @@ export default function ResidentHome() {
       </View>
       {latest ? (
         <ListItemCard
-          title={`${latest.category} report`}
-          detail={`#${latest.id} · Submitted ${latest.submittedLabel}`}
+          title={categoryLabel[latest.category]}
+          detail={`#${latest.reference} · Submitted ${kathmanduDate(new Date(latest.createdAt))}`}
           status={reportStatusLabel[latest.status]}
           onPress={() => router.navigate({ pathname: '/resident/report/[id]', params: { id: latest.id } })}
         />

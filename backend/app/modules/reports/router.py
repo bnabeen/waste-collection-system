@@ -1,0 +1,52 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+
+from ...db import get_db
+from ...lib.authz import CurrentUser, assert_any_role
+from . import photos, service
+from .categories import Status
+from .schemas import ReportIn
+
+router = APIRouter()
+Db = Annotated[Session, Depends(get_db)]
+
+
+@router.post("/report-photos", status_code=201)
+async def upload_photo(request: Request, auth: CurrentUser, db: Db, file: Annotated[UploadFile, File()]):
+    """Upload one photo (multipart field `file`, JPEG/PNG/WebP, at most 5 MB), then send its id with the report."""
+    assert_any_role(auth, ["RESIDENT"])
+    return {"photo": await photos.save_photo(db, request, auth, file)}
+
+
+@router.get("/report-photos/{photo_id}")
+def get_photo(photo_id: uuid.UUID, auth: CurrentUser, db: Db):
+    path, mime_type = photos.open_photo(db, auth, photo_id)
+    return FileResponse(path, media_type=mime_type, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.post("/reports", status_code=201)
+def create_report(body: ReportIn, request: Request, auth: CurrentUser, db: Db):
+    return {"report": service.create_report(db, request, auth, body)}
+
+
+@router.get("/reports")
+def list_reports(
+    auth: CurrentUser,
+    db: Db,
+    status: Status | None = None,
+    open_only: Annotated[bool, Query(alias="open")] = False,
+    service_area_id: Annotated[uuid.UUID | None, Query(alias="serviceAreaId")] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+):
+    """Residents: their own reports, newest first. Admins and supervisors: reports in their wards."""
+    return {"items": service.list_reports(db, auth, status=status, open_only=open_only, service_area_id=service_area_id, limit=limit)}
+
+
+@router.get("/reports/{report_id}")
+def get_report(report_id: uuid.UUID, auth: CurrentUser, db: Db):
+    """One report with its status history (staff also see internal notes and the reporter)."""
+    return {"report": service.get_report(db, auth, report_id)}

@@ -10,6 +10,7 @@ geoalchemy2>=0.17
 pydantic>=2.10
 pydantic-settings>=2.6
 argon2-cffi>=23.1
+python-multipart>=0.0.20   # photo uploads (multipart/form-data)
 
 # Tests
 pytest>=8.3

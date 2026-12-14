@@ -14,6 +14,9 @@ log = logging.getLogger("safairoute.http")
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 MAX_BODY_BYTES = 100 * 1024
+# Photo uploads are the one exception: 5 MB file plus room for the multipart wrapper.
+UPLOAD_PATHS = {"/api/v1/report-photos"}
+MAX_UPLOAD_BODY_BYTES = 5 * 1024 * 1024 + 64 * 1024
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -38,7 +41,8 @@ def install_middleware(app: FastAPI) -> None:
             if origin and origin not in allowed:
                 return error_response(request, 403, "FORBIDDEN", "Request origin is not allowed.")
             length = request.headers.get("content-length")
-            if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
+            limit = MAX_UPLOAD_BODY_BYTES if request.url.path in UPLOAD_PATHS else MAX_BODY_BYTES
+            if length and length.isdigit() and int(length) > limit:
                 return error_response(request, 413, "PAYLOAD_TOO_LARGE", "Request body is too large.")
         return await call_next(request)
 

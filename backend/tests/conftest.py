@@ -6,6 +6,7 @@ test run, and every test starts from an empty database with one organization, Wa
 """
 
 import os
+import tempfile
 from dataclasses import dataclass
 
 import pytest
@@ -18,6 +19,7 @@ if not _settings.test_database_url:
     raise RuntimeError("TEST_DATABASE_URL is not set in backend/.env.")
 os.environ["DATABASE_URL"] = _settings.test_database_url
 os.environ["APP_ENV"] = "test"
+os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="safairoute-test-uploads-")
 get_settings.cache_clear()
 
 from alembic import command  # noqa: E402
@@ -77,7 +79,7 @@ def ctx() -> Ctx:
     with SessionLocal() as db:
         db.execute(
             text(
-                "TRUNCATE collection_locations, zones, audit_events, invitations, sessions, role_assignments, users,"
+                "TRUNCATE report_photos, report_events, reports, collection_locations, zones, audit_events, invitations, sessions, role_assignments, users,"
                 " service_areas, organizations CASCADE"
             )
         )
