@@ -21,20 +21,27 @@ export class ApiError extends Error {
 
 const NETWORK_MESSAGE = 'Cannot reach SafaiRoute. Check your internet connection and try again.';
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown; auth?: boolean } = {}): Promise<T> {
+/** Headers that sign the request in (Bearer token), e.g. for loading a protected image. */
+export async function authHeaders(): Promise<Record<string, string>> {
+  const token = await tokenStore.get();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+/**
+ * Calls the API. `body` is sent as JSON; `form` as multipart/form-data (file uploads), where
+ * fetch sets the Content-Type with its boundary itself.
+ */
+export async function api<T>(path: string, init: { method?: string; body?: unknown; form?: FormData; auth?: boolean } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (init.auth !== false) {
-    const token = await tokenStore.get();
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
+  if (init.auth !== false) Object.assign(headers, await authHeaders());
 
   let res: Response;
   try {
     res = await fetch(`${API_BASE_URL}${path}`, {
       method: init.method ?? 'GET',
       headers,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      body: init.form ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
     });
   } catch {
     throw new ApiError(0, 'NETWORK', NETWORK_MESSAGE);

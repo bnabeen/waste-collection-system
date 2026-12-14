@@ -55,7 +55,8 @@ export default function CreateAccount() {
       setErrors((e) => ({ ...e, ward: undefined }));
     } catch (e) {
       setHome(undefined);
-      if (e instanceof LocationError || e instanceof ApiError) setLocationError(e.message);
+      if (e instanceof LocationError) setLocationError(`${e.message} Or pick your ward instead.`);
+      else if (e instanceof ApiError) setLocationError(e.message);
       else setLocationError('Could not find your zone. Pick your ward instead.');
     } finally {
       setLocating(false);

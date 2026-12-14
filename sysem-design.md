@@ -355,6 +355,8 @@ stateDiagram-v2
     InProgress --> Open: unassign and return to review
 ```
 
+> **Built (v1.5):** the implementation follows the proposal's wording instead of this diagram: `SUBMITTED → VERIFIED → ASSIGNED → CLOSED`, with `REJECTED` from SUBMITTED or VERIFIED. Duplicate linking and reopening are not built.
+
 The current demo only supports Open, In progress, and Resolved. Rejected, Duplicate, and reopening are proposed additions. Store API states as stable codes such as `in_progress`; translate them into display labels.
 
 Resolution requires an actor, server timestamp, resolution code, and public explanation. Rejection and duplicate linking require a reason. Exact reopening permissions and time limits are open policy decisions.
@@ -1263,3 +1265,4 @@ Keep `admin-portal/README.md` focused on running the frontend and `admin-portal/
 | 1.2 | 14 December 2026 | Backend moved from Node/Express/Prisma to Python/FastAPI/SQLAlchemy/Alembic to match the proposal's software requirements. API contract (§12), error envelope (§12.5) and database tables unchanged |
 | 1.3 | 14 December 2026 | PostGIS added (proposal: PostgreSQL/PostGIS). New `zones` table (collection zones as polygons inside a ward; active zones may not overlap). §11.3 `collection_locations` built with a PostGIS point and an automatic zone; a resident's home location replaces the separate `resident_locations` table for now (one active home per resident). `service_areas.boundary_reference` is a PostGIS outline computed from the ward's zones. Registration takes a GPS point and finds the zone (proposal §5.3.1 step 1). New endpoints in `backend/README.md` |
 | 1.4 | 14 December 2026 | Admin portal Settings page manages collection zones on the live API (`GET/POST/PATCH /zones`, `GET /collection-locations`). The zone map is an SVG drawn from the real coordinates; street tiles arrive with the map task (T10). Boundaries are entered as "latitude, longitude" corners or pasted GeoJSON |
+| 1.5 | 14 December 2026 | Citizen requests and reports built (§11.6 `reports`, `report_events`; photos in `report_photos` instead of a general `attachments` table). **Report states follow the proposal** ("verify, assign, monitor, and close"): SUBMITTED → VERIFIED → ASSIGNED → CLOSED, plus REJECTED; this replaces the §7.2 diagram. Location is the phone's GPS point with its accuracy, or the registered home as fallback; the zone is found from the point. Photo upload is two steps (`POST /report-photos`, then `photoIds`), stored privately on the API server (§15.2's upload-permission flow deferred until object storage exists). Endpoints in `backend/README.md` |

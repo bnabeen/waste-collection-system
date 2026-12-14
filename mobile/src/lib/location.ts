@@ -13,7 +13,7 @@ export class LocationError extends Error {}
 export async function currentPosition(): Promise<Fix> {
   const permission = await Location.requestForegroundPermissionsAsync();
   if (!permission.granted) {
-    throw new LocationError('Location permission was not given. Allow it in settings, or pick your ward instead.');
+    throw new LocationError('Location permission was not given. Allow location for SafaiRoute in your settings.');
   }
   try {
     const fix = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });

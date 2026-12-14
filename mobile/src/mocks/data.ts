@@ -5,21 +5,6 @@
 
 export type Role = 'resident' | 'collector';
 
-export type ReportStatus = 'submitted' | 'in_progress' | 'resolved';
-
-export type StatusStep = { title: string; detail: string; status: string };
-
-export type Report = {
-  id: string; // "R-1042"
-  category: string;
-  ward: string;
-  submittedLabel: string; // "29 Nov"
-  description: string;
-  location?: string;
-  photoUri?: string;
-  status: ReportStatus;
-  history: StatusStep[];
-};
 
 export type NotificationItem = {
   id: string;
@@ -53,9 +38,7 @@ export const COLLECTOR = { name: 'Collection staff', vehicle: 'V-02', route: 'A-
 
 export const WARDS = ['Ward A', 'Ward B', 'Ward C', 'Ward D'];
 
-export const ISSUE_CATEGORIES = ['Overflowing bin', 'Missed pickup', 'Illegal dumping', 'Damaged bin', 'Other'];
 
-export const LOCATION_OPTIONS = ['Use current location (GPS)', 'Ward A · Main road', 'Ward A · Community bin', 'Ward A · Market lane'];
 
 export const WASTE_TYPES = ['Mixed waste', 'Recyclables', 'Organic waste', 'Hazardous waste'];
 
@@ -79,35 +62,6 @@ export const CALENDAR = {
 export const UPCOMING: Collection[] = [
   { id: 'c1', dateLabel: 'Tue, 1 Dec', window: '8–10 AM', wasteType: 'Mixed waste', ward: 'Ward A' },
   { id: 'c2', dateLabel: 'Fri, 4 Dec', window: '8–10 AM', wasteType: 'Recyclables', ward: 'Ward A' },
-];
-
-export const INITIAL_REPORTS: Report[] = [
-  {
-    id: 'R-1042',
-    category: 'Missed pickup',
-    ward: 'Ward A',
-    submittedLabel: '29 Nov',
-    description: 'Waste was not collected on the scheduled day.',
-    status: 'in_progress',
-    history: [
-      { title: '01 · Submitted', detail: '29 Nov · 9:30 AM', status: 'Received' },
-      { title: '02 · Assigned', detail: '29 Nov · 11:15 AM', status: 'Collection team assigned' },
-      { title: '03 · Resolution', detail: 'Updates will appear here', status: 'Pending' },
-    ],
-  },
-  {
-    id: 'R-1031',
-    category: 'Overflowing bin',
-    ward: 'Ward A',
-    submittedLabel: '25 Nov',
-    description: 'The community bin near the main road is overflowing.',
-    status: 'resolved',
-    history: [
-      { title: '01 · Submitted', detail: '25 Nov · 7:40 AM', status: 'Received' },
-      { title: '02 · Assigned', detail: '25 Nov · 9:05 AM', status: 'Collection team assigned' },
-      { title: '03 · Resolution', detail: '25 Nov · 2:20 PM', status: 'Resolved' },
-    ],
-  },
 ];
 
 export const INITIAL_NOTIFICATIONS: NotificationItem[] = [

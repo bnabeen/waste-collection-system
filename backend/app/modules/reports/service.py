@@ -1,0 +1,185 @@
+"""Citizen requests and reports (proposal §5.1.3 citizen, §5.3.1 step 2; task T4 / V2).
+
+A resident submits a report with a category, description, estimated waste amount, photos and a
+location. The location is the phone's GPS fix (with its accuracy) or, if GPS is unavailable, the
+resident's registered home. The zone and ward are found from the point, the report starts as
+SUBMITTED, and its first history event is written in the same transaction.
+
+Verification, assignment and closing (V3) build on the same tables.
+"""
+
+import uuid
+from datetime import timedelta
+
+from fastapi import Request
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ...errors import AppError, field_error, not_found
+from ...lib.audit import write_audit
+from ...lib.authz import AuthContext, area_scope, assert_any_role, has_any_role, has_role
+from ...lib.geo import find_zone, point_sql
+from ...lib.request_info import iso, utcnow
+from ...models import CollectionLocation, Report, ReportEvent, ReportPhoto
+from .categories import OPEN_STATUSES
+from .photos import can_view, photo_dto
+from .schemas import ReportIn
+
+MAX_REPORTS_PER_HOUR = 10
+CAPTURED_AT_MAX_AGE = timedelta(days=7)
+CAPTURED_AT_CLOCK_SKEW = timedelta(minutes=5)
+
+# What the citizen sees for each status change (sysem-design.md §15.4: public timeline).
+PUBLIC_MESSAGE = {"SUBMITTED": "Report received. The municipality will check it."}
+
+
+def reference(number: int) -> str:
+    return f"R-{number:04d}"
+
+
+def _dto(report: Report, lat: float, lng: float, *, staff: bool, history: bool = False) -> dict:
+    data = {
+        "id": str(report.id),
+        "reference": reference(report.number),
+        "category": report.category,
+        "description": report.description,
+        "wasteAmount": report.waste_amount,
+        "status": report.status,
+        "location": {"latitude": lat, "longitude": lng, "accuracyM": report.location_accuracy_m, "source": report.location_source},
+        "serviceArea": {"id": str(report.service_area.id), "code": report.service_area.code, "name": report.service_area.name},
+        "zone": {"id": str(report.zone.id), "code": report.zone.code, "name": report.zone.name} if report.zone else None,
+        "urgency": report.urgency,
+        "capturedAt": iso(report.captured_at),
+        "createdAt": iso(report.created_at),
+        "verifiedAt": iso(report.verified_at),
+        "closedAt": iso(report.closed_at),
+        "photos": [photo_dto(p) for p in report.photos],
+        "version": report.version,
+    }
+    if staff:
+        # Contact details are for the service team only (Figma: "Only the service team can see
+        # your contact information").
+        data["reporter"] = {"id": str(report.reporter.id), "displayName": report.reporter.display_name, "phone": report.reporter.phone}
+    if history:
+        data["history"] = [
+            {
+                "type": e.event_type,
+                "status": e.to_status,
+                "message": e.public_message,
+                **({"internalNote": e.internal_note} if staff else {}),
+                "at": iso(e.created_at),
+            }
+            for e in report.events
+        ]
+    return data
+
+
+def _with_point(db: Session, query):
+    return db.execute(query.add_columns(func.ST_Y(Report.location), func.ST_X(Report.location))).unique().all()
+
+
+def create_report(db: Session, request: Request, auth: AuthContext, data: ReportIn) -> dict:
+    assert_any_role(auth, ["RESIDENT"])
+    now = utcnow()
+
+    if data.captured_at > now + CAPTURED_AT_CLOCK_SKEW:
+        raise field_error("capturedAt", "The report time is in the future. Check the phone's date and time.")
+    if data.captured_at < now - CAPTURED_AT_MAX_AGE:
+        raise field_error("capturedAt", "This report is more than 7 days old. Take a new photo and report again.")
+
+    recent = db.scalar(
+        select(func.count()).select_from(Report).where(Report.reporter_id == auth.user_id, Report.created_at > now - timedelta(hours=1))
+    )
+    if recent >= MAX_REPORTS_PER_HOUR:
+        raise AppError(429, "RATE_LIMITED", "You have sent many reports in the last hour. Please wait a little and try again.")
+
+    # Where: the GPS fix, or the registered home as a fallback.
+    if data.location and data.use_home_location:
+        raise field_error("location", "Send the GPS location or choose the home location, not both.")
+    if data.location:
+        latitude, longitude, accuracy, source = data.location.latitude, data.location.longitude, data.location.accuracy_m, "GPS"
+    elif data.use_home_location:
+        home = db.execute(
+            select(func.ST_Y(CollectionLocation.location), func.ST_X(CollectionLocation.location)).where(
+                CollectionLocation.resident_id == auth.user_id, CollectionLocation.active.is_(True)
+            )
+        ).first()
+        if home is None:
+            raise field_error("location", "You have no home location saved. Turn on GPS to report from where you are.")
+        latitude, longitude, accuracy, source = home[0], home[1], None, "HOME"
+    else:
+        raise field_error("location", "Turn on location so we know where the problem is.")
+
+    zone = find_zone(db, latitude, longitude, auth.organization_id)
+    if zone is None:
+        raise field_error("location", "This location is outside the area we serve.")
+
+    photo_ids = list(dict.fromkeys(data.photo_ids))
+    photos = []
+    if photo_ids:
+        photos = db.scalars(
+            select(ReportPhoto)
+            .where(ReportPhoto.id.in_(photo_ids), ReportPhoto.uploaded_by_id == auth.user_id, ReportPhoto.report_id.is_(None))
+            .with_for_update()
+        ).all()
+        if len(photos) != len(photo_ids):
+            raise field_error("photoIds", "A photo could not be found. Add the photo again.")
+
+    report = Report(
+        organization_id=auth.organization_id,
+        service_area_id=zone.service_area_id,
+        zone_id=zone.id,
+        reporter_id=auth.user_id,
+        category=data.category,
+        description=data.description,
+        waste_amount=data.waste_amount,
+        location=point_sql(latitude, longitude),
+        location_accuracy_m=accuracy,
+        location_source=source,
+        captured_at=data.captured_at,
+        status="SUBMITTED",
+    )
+    db.add(report)
+    db.flush()
+    for photo in photos:
+        photo.report_id = report.id
+    db.add(ReportEvent(report_id=report.id, actor_id=auth.user_id, event_type="CREATED", to_status="SUBMITTED", public_message=PUBLIC_MESSAGE["SUBMITTED"]))
+    write_audit(
+        db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="report.created", entity_type="report",
+        entity_id=report.id, changes={"category": report.category, "zone": zone.code, "photos": len(photos), "locationSource": source},
+    )
+    db.commit()
+    return get_report(db, auth, report.id)
+
+
+def list_reports(
+    db: Session, auth: AuthContext, *, status: str | None, open_only: bool, service_area_id: uuid.UUID | None, limit: int
+) -> list[dict]:
+    """Staff: reports in their wards. Everyone else: the reports they sent."""
+    staff = has_any_role(auth, ["ADMIN", "SUPERVISOR"])
+    query = select(Report).where(Report.organization_id == auth.organization_id).order_by(Report.created_at.desc()).limit(limit)
+    if staff:
+        scope = area_scope(auth, ["ADMIN", "SUPERVISOR"])
+        if scope != "ALL":
+            query = query.where(Report.service_area_id.in_(scope))
+        if service_area_id:
+            query = query.where(Report.service_area_id == service_area_id)
+    else:
+        query = query.where(Report.reporter_id == auth.user_id)
+    if status:
+        query = query.where(Report.status == status)
+    if open_only:
+        query = query.where(Report.status.in_(OPEN_STATUSES))
+    return [_dto(r, lat, lng, staff=staff) for r, lat, lng in _with_point(db, query)]
+
+
+def get_report(db: Session, auth: AuthContext, report_id: uuid.UUID) -> dict:
+    row = _with_point(db, select(Report).where(Report.id == report_id, Report.organization_id == auth.organization_id))
+    if not row:
+        raise not_found("Report not found.")
+    report, lat, lng = row[0]
+    if not can_view(auth, report):
+        raise not_found("Report not found.")  # do not reveal that someone else's report exists
+    staff = has_role(auth, ["ADMIN", "SUPERVISOR"], report.service_area_id)
+    return _dto(report, lat, lng, staff=staff, history=True)
+

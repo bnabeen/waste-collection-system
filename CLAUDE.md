@@ -27,10 +27,10 @@ Design documents at the root are the source of truth for planned behaviour, belo
 
 ### Current implementation status
 
-Real so far: the **auth/accounts slice** (sign-in, resident registration, staff invitations, user administration) and **zones and collection locations** (PostGIS; the resident's zone is found from their GPS point at registration).
-- The backend has the auth, users, service-area, zones and locations modules. Fleet, scheduling, routes, reports, notifications and analytics are not built. Zone boundaries are demo rectangles (seed).
+Real so far: the **auth/accounts slice** (sign-in, resident registration, staff invitations, user administration), **zones and collection locations** (PostGIS; the resident's zone is found from their GPS point at registration) and **citizen requests and reports** (GPS point with accuracy, capture time, photos, waste amount).
+- The backend has the auth, users, service-area, zones, locations and reports modules (report photos are stored in `UPLOAD_DIR`, default `backend/uploads/`). Report verification (V3), priority scoring, fleet, scheduling, routes, notifications and analytics are not built. Zone boundaries are demo rectangles (seed).
 - In the admin portal, sign-in, the invitation-accept page (`/invite/:token`), **Users** and the **collection zones** panel on Settings (`src/zones.tsx`) call the API. The other pages (Overview, Reports, Collections, Routes, Analytics, the rest of Settings) run on demo data that `src/api.ts` keeps in `localStorage`.
-- In the mobile app, only sign-in, registration (with "Use my current location" via `expo-location`) and sign-out call the API. Schedules, reports, routes and stops come from `src/mocks/data.ts` through `src/store/appStore.ts`.
+- In the mobile app, sign-in, registration (with "Use my current location" via `expo-location`), sign-out and the resident's reports (Report, My reports, details, Home's recent activity; `src/api/reports.ts`) call the API. Schedules, notifications, routes and stops come from `src/mocks/data.ts` through `src/store/appStore.ts`.
 - Password reset is not implemented anywhere, because it needs SMS or email delivery.
 
 ## Commands

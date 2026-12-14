@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from geoalchemy2 import Geometry
-from sqlalchemy import Boolean, CHAR, DateTime, Enum, ForeignKey, Integer, String, Text, func
+from sqlalchemy import BigInteger, Boolean, CHAR, DateTime, Enum, Float, ForeignKey, Integer, SmallInteger, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -209,3 +209,73 @@ class CollectionLocation(Base):
     service_area: Mapped[ServiceArea] = relationship(lazy="joined")
     zone: Mapped[Zone | None] = relationship(lazy="joined")
     resident: Mapped[User | None] = relationship()
+
+
+class Report(Base):
+    """A citizen's request for extra collection or report of a waste problem (proposal §5.1.3)."""
+
+    __tablename__ = "reports"
+
+    id: Mapped[uuid.UUID] = _id()
+    number: Mapped[int] = mapped_column(BigInteger, server_default=func.nextval("report_number_seq"))
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    service_area_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_areas.id"))
+    zone_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("zones.id", ondelete="SET NULL"))
+    reporter_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    category: Mapped[str] = mapped_column(String(40))
+    description: Mapped[str] = mapped_column(String(1000))
+    waste_amount: Mapped[str] = mapped_column(String(10))
+    location: Mapped[Any] = mapped_column(Point)
+    location_accuracy_m: Mapped[float | None] = mapped_column(Float)
+    location_source: Mapped[str] = mapped_column(String(10))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(20), default="SUBMITTED")
+    urgency: Mapped[int | None] = mapped_column(SmallInteger)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    assigned_to_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+
+    service_area: Mapped[ServiceArea] = relationship(lazy="joined")
+    zone: Mapped[Zone | None] = relationship(lazy="joined")
+    reporter: Mapped[User] = relationship(foreign_keys=[reporter_id], lazy="joined")
+    assigned_to: Mapped[User | None] = relationship(foreign_keys=[assigned_to_id])
+    photos: Mapped[list["ReportPhoto"]] = relationship(back_populates="report", order_by="ReportPhoto.created_at")
+    events: Mapped[list["ReportEvent"]] = relationship(order_by="ReportEvent.created_at")
+
+
+class ReportEvent(Base):
+    """One step in a report's history. `internal_note` is never sent to the citizen."""
+
+    __tablename__ = "report_events"
+
+    id: Mapped[uuid.UUID] = _id()
+    report_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"))
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    event_type: Mapped[str] = mapped_column(String(30))
+    from_status: Mapped[str | None] = mapped_column(String(20))
+    to_status: Mapped[str | None] = mapped_column(String(20))
+    public_message: Mapped[str | None] = mapped_column(String(500))
+    internal_note: Mapped[str | None] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class ReportPhoto(Base):
+    """A photo file kept privately in UPLOAD_DIR. `report_id` is empty until a report claims it."""
+
+    __tablename__ = "report_photos"
+
+    id: Mapped[uuid.UUID] = _id()
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    report_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"))
+    uploaded_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    storage_key: Mapped[str] = mapped_column(String(80))
+    mime_type: Mapped[str] = mapped_column(String(30))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(CHAR(64))
+    created_at: Mapped[datetime] = _created_at()
+
+    report: Mapped[Report | None] = relationship(back_populates="photos")

@@ -34,10 +34,17 @@ class Settings(BaseSettings):
     mobile_session_ttl_days: float = 30
     invitation_ttl_hours: float = 72
     seed_password: str | None = None
+    # Report photos are stored here (private: served only through the API after a permission check).
+    upload_dir: Path = BACKEND_DIR / "uploads"
 
     @property
     def allowed_origins(self) -> list[str]:
         return [o.strip() for o in self.cors_origin.split(",") if o.strip()]
+
+    @property
+    def uploads_path(self) -> Path:
+        """UPLOAD_DIR, with a relative path taken from backend/ (not from wherever the server started)."""
+        return self.upload_dir if self.upload_dir.is_absolute() else BACKEND_DIR / self.upload_dir
 
     @property
     def is_production(self) -> bool:

@@ -20,6 +20,6 @@ Dates are in Bikram Sambat (BS), as recorded by the team. Add a row after every 
 | ID | Date given (BS) | Suggestion | Proposal reference | Status | Done in / date | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | S-1 | 2083-08-15 (Mangsir 15) | Implement the notification system | §4.1 scope; §5.1.3 citizen requirements; FCM in software requirements | Planned for visit 3 (V6, in-app part) | | Covers before-collection alerts, vehicle approaching, and report status updates |
-| S-2 | 2083-08-15 (Mangsir 15) | Track GPS more accurately | §5.1.3 driver requirement "share the vehicle's location through GPS"; §4.2 limitation on GPS accuracy | Planned for visit 3 (V5) | | Plan: use high-accuracy location mode; reject readings with poor accuracy; ignore impossible jumps (speed check); snap points to the road with OSRM `match` |
+| S-2 | 2083-08-15 (Mangsir 15) | Track GPS more accurately | §5.1.3 driver requirement "share the vehicle's location through GPS"; §4.2 limitation on GPS accuracy | **In progress** | Citizen reports, 2026-12-14 | Citizen reports now use high-accuracy GPS, store the accuracy radius with each report, and warn the citizen when it is worse than 50 m. Driver tracking with filtering is V5. Plan: use high-accuracy location mode; reject readings with poor accuracy; ignore impossible jumps (speed check); snap points to the road with OSRM `match` |
 
 Status values: **Not started**, **In progress**, **Done**, **Dropped** (with the reason).

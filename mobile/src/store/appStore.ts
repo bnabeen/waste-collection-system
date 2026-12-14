@@ -1,20 +1,20 @@
 import { useSyncExternalStore } from 'react';
 
 import { authApi, type AccountUser } from '@/api/auth';
+import { ApiError } from '@/api/client';
+import { reportsApi, type ApiReport } from '@/api/reports';
 import { tokenStore } from '@/api/tokenStore';
 import {
   INITIAL_NOTIFICATIONS,
-  INITIAL_REPORTS,
   INITIAL_STOPS,
   type NotificationItem,
-  type Report,
   type Role,
   type Stop,
 } from '@/mocks/data';
 
 /**
- * App store. The session (signed-in account and role) comes from the SafaiRoute API;
- * reports, notifications and stops are still mock data until those backend modules exist.
+ * App store. The session (signed-in account and role) and the resident's reports come from the
+ * SafaiRoute API; notifications and stops are still mock data until those backend modules exist.
  */
 export type SessionStatus = 'loading' | 'signedOut' | 'signedIn';
 
@@ -22,7 +22,9 @@ type State = {
   status: SessionStatus;
   user: AccountUser | null;
   role: Role | null;
-  reports: Report[];
+  /** null until loaded. */
+  reports: ApiReport[] | null;
+  reportsError: string | null;
   notifications: NotificationItem[];
   stops: Stop[];
   reminderOn: boolean;
@@ -33,7 +35,8 @@ const initialState = (status: SessionStatus = 'signedOut'): State => ({
   status,
   user: null,
   role: null,
-  reports: INITIAL_REPORTS,
+  reports: null,
+  reportsError: null,
   notifications: INITIAL_NOTIFICATIONS,
   stops: INITIAL_STOPS,
   reminderOn: false,
@@ -101,27 +104,19 @@ export const actions = {
     listeners.forEach((l) => l());
   },
 
-  submitReport(input: { category: string; location?: string; description: string; photoUri?: string }): string {
-    const next = Math.max(...state.reports.map((r) => Number(r.id.slice(2)))) + 1;
-    const id = `R-${next}`;
-    const now = new Date();
-    const report: Report = {
-      id,
-      category: input.category,
-      ward: 'Ward A',
-      submittedLabel: kathmanduDate(now),
-      description: input.description,
-      location: input.location,
-      photoUri: input.photoUri,
-      status: 'submitted',
-      history: [
-        { title: '01 · Submitted', detail: `${kathmanduDate(now)} · ${kathmanduTime(now)}`, status: 'Received' },
-        { title: '02 · Assigned', detail: 'Awaiting review', status: 'Pending' },
-        { title: '03 · Resolution', detail: 'Updates will appear here', status: 'Pending' },
-      ],
-    };
-    setState((s) => ({ reports: [report, ...s.reports] }));
-    return id;
+  /** Load the resident's reports from the API (newest first). */
+  async loadReports() {
+    try {
+      const reports = await reportsApi.list();
+      setState(() => ({ reports, reportsError: null }));
+    } catch (e) {
+      setState(() => ({ reportsError: e instanceof ApiError ? e.message : 'Could not load your reports.' }));
+    }
+  },
+
+  /** Put a report the API just returned at the top of the list (new) or update it in place. */
+  reportSaved(report: ApiReport) {
+    setState((s) => ({ reports: [report, ...(s.reports ?? []).filter((r) => r.id !== report.id)] }));
   },
 
   markNotificationRead(id: string) {
