@@ -15,13 +15,13 @@ export function toPixel({ latitude, longitude }: LatLng, z: number) {
   };
 }
 
-/** The highest zoom (≤ maxZoom) at which every point fits in the box with some margin. */
+/** The highest zoom (≤ maxZoom) at which every point fits in 80% of the box (a margin for markers). */
 export function fitZoom(points: LatLng[], width: number, height: number, maxZoom = 17, minZoom = 12) {
   for (let z = maxZoom; z > minZoom; z--) {
     const px = points.map((p) => toPixel(p, z));
     const w = Math.max(...px.map((p) => p.x)) - Math.min(...px.map((p) => p.x));
     const h = Math.max(...px.map((p) => p.y)) - Math.min(...px.map((p) => p.y));
-    if (w <= width * 0.7 && h <= height * 0.7) return z;
+    if (w <= width * 0.8 && h <= height * 0.8) return z;
   }
   return minZoom;
 }
@@ -50,4 +50,14 @@ export function layout(points: LatLng[], width: number, height: number) {
   /** Metres per screen pixel at this zoom and latitude (for the accuracy circle). */
   const metresPerPixel = (latitude: number) => (156543.03392 * Math.cos((latitude * Math.PI) / 180)) / 2 ** z;
   return { z, tiles, place, metresPerPixel };
+}
+
+/** Great-circle distance in metres (same formula as the backend's gps_filter.distance_m). */
+export function distanceM(a: LatLng, b: LatLng) {
+  const r = 6_371_000;
+  const rad = Math.PI / 180;
+  const dLat = (b.latitude - a.latitude) * rad;
+  const dLng = (b.longitude - a.longitude) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * r * Math.asin(Math.sqrt(h));
 }
