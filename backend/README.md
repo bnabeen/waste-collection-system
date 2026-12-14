@@ -1,45 +1,77 @@
-# SafaiRoute API — authentication slice
+# SafaiRoute API
 
-Built from [`backend-foundation.md`](../backend-foundation.md): Node 22, TypeScript, Express 5, Prisma 6, PostgreSQL 16,
-Zod, argon2, cookie sessions, pino. This first slice covers **accounts and sign-in only** for all three
-user types (resident, collector, administrator) and connects the admin portal and the mobile app.
-Fleet, scheduling, routes, reports, notifications and analytics are not built yet.
+The FastAPI backend from the proposal (§5.1.3 software requirements): Python, FastAPI, SQLAlchemy 2,
+Alembic, PostgreSQL 16, Pydantic, argon2. So far it covers **accounts and sign-in** for all three user
+types (citizen/resident, driver/collector, municipal admin) and connects the admin portal and the mobile app.
+Zones, requests and reports, routes, GPS tracking and notifications are not built yet (see `../PROGRESS.md`).
+
+> **History:** this API was first written in Node.js (Express + Prisma) and moved to FastAPI on
+> 14 December 2026 to match the proposal. The endpoints, JSON shapes, error format and database tables
+> did not change, so the admin portal and mobile app needed no changes.
 
 ## Run (PowerShell, inside `backend/`)
 
-Docker Desktop must be running.
+Needs Python 3.12+ and Docker Desktop (running).
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
 ```powershell
-npm install
+python -m venv .venv
 ```
 
 ```powershell
-npm run db:up
+.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
 ```powershell
-npx prisma migrate dev
+docker compose up -d
 ```
 
 ```powershell
-npm run db:seed
+.venv\Scripts\python -m alembic upgrade head
 ```
 
 ```powershell
-npm run dev
+.venv\Scripts\python -m app.seed
 ```
 
-The API listens on `http://localhost:4000` (health check: `/health`). Browse the tables with `npx prisma studio`.
-Tests use the separate `smartwaste_test` database: `npm test`.
+```powershell
+.venv\Scripts\python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 4000
+```
+
+- API: `http://localhost:4000`, health check `/health`.
+- **Interactive API docs (Swagger UI): `http://localhost:4000/docs`**, useful for demos and testing.
+- Tests use the separate `smartwaste_test` database (the container must be running):
+
+```powershell
+.venv\Scripts\python -m pytest
+```
+
+**Database created by the old Node backend?** The tables are identical, so don't recreate them. Mark the
+database as migrated once: `.venv\Scripts\python -m alembic stamp 0001`. The leftover `_prisma_migrations`
+table is unused and can be dropped.
 
 **Seeded accounts** (password = `SEED_PASSWORD` in `.env`): `admin@safairoute.local` (ADMIN, all wards),
 `collector@safairoute.local` (COLLECTOR, Ward A), `resident@safairoute.local` / `9800000001` (RESIDENT, Ward A).
 
-## Database (migration `auth_init`)
+## Code layout
+
+| Path | What it holds |
+| --- | --- |
+| `app/main.py` | `create_app()`: middleware, error handlers, routers under `/api/v1` |
+| `app/config.py` | Settings from `.env`, checked at start-up |
+| `app/db.py` | Database engine and one session per request |
+| `app/models.py` | Tables as SQLAlchemy classes |
+| `app/errors.py` | `AppError` and the error envelope |
+| `app/middleware.py` | Request id, security headers, body size limit, CSRF origin check, CORS |
+| `app/lib/` | `authz.py` (sign-in check, roles, ward scope), `security.py` (argon2, tokens), `audit.py`, `rate_limit.py`, `contact.py` |
+| `app/modules/<name>/` | One folder per feature: `router.py` (HTTP), `schemas.py` (request validation), `service.py` (logic and database) |
+| `alembic/versions/` | Database migrations |
+| `tests/` | pytest tests against the test database |
+
+## Database (migration `0001`)
 
 | Table | Purpose |
 | --- | --- |
@@ -51,7 +83,7 @@ Tests use the separate `smartwaste_test` database: `npm test`.
 | `invitations` | Single-use staff invitation links (hash only) |
 | `audit_events` | Login, registration, invitation, access and status changes |
 
-Extra CHECK constraints (in `migration.sql`): role scope matches its area, email or phone present,
+Extra CHECK constraints (in `0001_auth_init.sql`): role scope matches its area, email or phone present,
 email stored lower-case, a password is required for every non-invited account.
 
 ## Endpoints (`/api/v1`)
@@ -72,27 +104,29 @@ email stored lower-case, a password is required for every non-invited account.
 | `POST /users/{id}/suspend`, `/reactivate` | Admin | Suspend (revokes sessions) or reactivate (`expectedVersion` required) |
 
 Errors use the design's envelope `{ "error": { "code", "message", "requestId", "details" } }`
-(401 `UNAUTHENTICATED` / `INVALID_CREDENTIALS`, 403 `FORBIDDEN`, 409 `VERSION_CONFLICT` / `ACCOUNT_EXISTS` /
-`LAST_ADMIN`, 422 `VALIDATION_FAILED` with field details, 429 `RATE_LIMITED`).
+(400 `BAD_JSON`, 401 `UNAUTHENTICATED` / `INVALID_CREDENTIALS`, 403 `FORBIDDEN`, 404 `NOT_FOUND` /
+`INVITATION_INVALID`, 409 `VERSION_CONFLICT` / `ACCOUNT_EXISTS` / `LAST_ADMIN` / `DUPLICATE`,
+422 `VALIDATION_FAILED` with `details: [{ field, message }]`, 429 `RATE_LIMITED`).
 
 Safety rules enforced: generic login error with equal timing for unknown accounts, origin check on
 state-changing requests, admins cannot change their own access, the last active admin cannot be removed
 or suspended, access changes and suspension revoke the user's sessions.
 
-## Where this differs from `backend-foundation.md`
+## Where this differs from the proposal and `backend-foundation.md`
 
-1. **Email is optional, phone is unique.** The mobile "Create account" screen registers residents by phone
+1. **Express → FastAPI (14 December 2026).** `backend-foundation.md` planned Node/Express/Prisma; the
+   proposal names FastAPI. The API now follows the proposal. Same endpoints, JSON and tables.
+2. **Email is optional, phone is unique.** The mobile "Create account" screen registers residents by phone
    number only, so `users.email` is nullable and `(organization_id, phone)` is unique. A CHECK requires one of them.
-2. **Mobile sessions use a bearer token.** The design uses an HttpOnly cookie. The mobile app cannot rely on
+3. **Mobile sessions use a bearer token.** The design uses an HttpOnly cookie. The mobile app cannot rely on
    cookies, so `client: "mobile"` returns the same opaque session token once; the app keeps it in
    `expo-secure-store` and sends `Authorization: Bearer …`. Same `sessions` table, same revocation. Mobile
-   sessions last 30 days, web sessions 12 hours. (The pasted mobile spec asked for JWT access + refresh tokens;
-   the design's revocable server sessions were kept instead.)
-3. **Resident self-registration** (`POST /auth/register`) is added; the design's catalog lists only staff invitations.
-4. **`invitations.user_id`** links an invitation to the INVITED user row, so admins see invited staff in Users at once.
-5. **Invitation links are shown to the admin** instead of being emailed, because the notifications module
-   (Mailpit / nodemailer) is not built yet. Mailpit is left out of `docker-compose.yml` for now.
-6. **`GET /service-areas` is public** and read-only, because registration needs the ward list before sign-in.
-7. **Role changes replace the assignment** (old one recorded in `audit_events`) instead of closing it with `effective_until`.
-8. **Password reset is not implemented** (needs SMS/email delivery). The app's Reset password screen says so.
-9. Single organization: sign-in looks up the email or phone without an organization selector.
+   sessions last 30 days, web sessions 12 hours.
+4. **Resident self-registration** (`POST /auth/register`) is added; the design's catalog lists only staff invitations.
+5. **`invitations.user_id`** links an invitation to the INVITED user row, so admins see invited staff in Users at once.
+6. **Invitation links are shown to the admin** instead of being emailed, because the notifications module is not built yet.
+7. **`GET /service-areas` is public** and read-only, because registration needs the ward list before sign-in.
+8. **Role changes replace the assignment** (old one recorded in `audit_events`) instead of closing it with `effective_until`.
+9. **Password reset is not implemented** (needs SMS/email delivery). The app's Reset password screen says so.
+10. Single organization: sign-in looks up the email or phone without an organization selector.
+11. **No PostGIS yet.** The proposal uses PostgreSQL + PostGIS; it is added with zones and locations (task T1).

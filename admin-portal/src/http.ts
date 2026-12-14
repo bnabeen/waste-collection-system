@@ -42,7 +42,7 @@ export function errorText(error: unknown) {
   return error.details?.length ? `${error.message} ${error.details.map(d => d.message).join(' ')}` : error.message;
 }
 
-// ───────── Types (DTOs from backend/src/modules/users/users.dto.ts) ─────────
+// ───────── Types (DTOs from backend/app/modules/users/dto.py) ─────────
 
 export type RoleCode = 'RESIDENT' | 'COLLECTOR' | 'SUPERVISOR' | 'ADMIN';
 export type UserStatus = 'INVITED' | 'ACTIVE' | 'SUSPENDED';

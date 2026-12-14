@@ -7,7 +7,9 @@
 **Document filename:** `sysem-design.md`, as requested  
 **Project:** Smart Waste Collection System
 
-> The implemented product is currently an admin frontend demo. The backend, database, resident application, collector application, authentication, notification delivery, live tracking, and route optimization described as proposed in this document do not exist in the current codebase. Proposed rules and architecture provide a concrete baseline for the next development stages; they are not evidence of deployed capabilities or approved municipal policies.
+> **Status update (14 December 2026):** the authentication and accounts part is now built: a FastAPI backend (`backend/`, Python, as in the proposal), real sign-in in the admin portal, and a mobile app (`mobile/`) with real sign-in and registration. Everything else below is still proposed. See `PROGRESS.md` for the current module-by-module status. The approved project proposal is the primary source for scope and the algorithm; this document must not contradict it.
+>
+> *Original note (30 November 2026):* The implemented product is currently an admin frontend demo. The backend, database, resident application, collector application, authentication, notification delivery, live tracking, and route optimization described as proposed in this document do not exist in the current codebase. Proposed rules and architecture provide a concrete baseline for the next development stages; they are not evidence of deployed capabilities or approved municipal policies.
 
 ## Contents
 
@@ -1256,3 +1258,5 @@ Keep `admin-portal/README.md` focused on running the frontend and `admin-portal/
 | Version | Date | Change |
 | --- | --- | --- |
 | 1.0 | 30 November 2026 | Created detailed system design grounded in the existing admin frontend, with explicitly labeled proposed backend and complete-product design |
+| 1.1 | 14 December 2026 | Status note updated for the built auth backend, admin sign-in and mobile app; module progress moved to `PROGRESS.md`; supervisor visits in `SUPERVISOR-LOG.md`; task plan and mid-defence scope in `PROGRESS.md` §5. Note: the route algorithm follows proposal §5.3.3 (priority scoring, demand aggregation, route optimization, dynamic re-optimization), which takes precedence over the "optional optimization" wording in §14.2 |
+| 1.2 | 14 December 2026 | Backend moved from Node/Express/Prisma to Python/FastAPI/SQLAlchemy/Alembic to match the proposal's software requirements. API contract (§12), error envelope (§12.5) and database tables unchanged |

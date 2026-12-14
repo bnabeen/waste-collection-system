@@ -9,8 +9,8 @@
     },
     {
       "name": "backend-api",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "backend", "run", "dev"],
+      "runtimeExecutable": "backend/.venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--reload", "--reload-dir", "backend/app", "--host", "0.0.0.0", "--port", "4000", "--no-access-log"],
       "port": 4000,
       "autoPort": false
     },
