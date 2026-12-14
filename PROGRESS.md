@@ -87,7 +87,7 @@ Status values: **Done**, **Partial**, **Demo** (UI on sample data only), **Not s
 | Stage | Proposal definition | Status |
 | --- | --- | --- |
 | 1. Preprocessing | Vehicle GPS, scheduled zones, verified requests, coordinates, road network, capacity; normalize factors | Not started |
-| 2. Priority scoring | `0.30·Urgency + 0.25·WaitingTime + 0.20·WasteAmount + 0.15·SanitationRisk + 0.10·MissedHistory`, rank by score | Not started |
+| 2. Priority scoring | `0.30·Urgency + 0.25·WaitingTime + 0.20·WasteAmount + 0.15·SanitationRisk + 0.10·MissedHistory`, rank by score | **Done** (`backend/app/modules/reports/priority.py`; `GET /reports?sort=priority`) |
 | 3. Demand aggregation | Group nearby requests into clusters; total demand per cluster; clusters become collection points | Not started |
 | 4. Route optimization | Start at vehicle location; road distance and time, capacity, time windows, priority; vehicle-routing algorithm (OR-Tools + OSRM per slides) | Not started |
 | 5. Dynamic re-optimization | Recalculate the remaining route on: new high-priority request, road blockage, breakdown, major delay, capacity threshold | Not started |
@@ -100,7 +100,7 @@ Status values: **Done**, **Partial**, **Demo** (UI on sample data only), **Not s
 | Audit log of admin actions | Done for accounts | Extend to every new module |
 | Error format with per-field errors | Done | `sysem-design.md` §12.5 |
 | Password reset | Not started | Needs SMS or email delivery |
-| Backend tests | Done for auth, users, zones, locations, reports and the report workflow (39 pytest tests) | Add tests for each new module |
+| Backend tests | Done for auth, users, zones, locations, reports, the report workflow and priority scoring (46 pytest tests) | Add tests for each new module |
 | Map data (PostGIS) | Done | Zones and locations in SRID 4326; zone boundaries are demo rectangles until the real study-ward map is drawn |
 | Admin portal end-to-end tests | Done | Playwright, with a fake API (9 tests, including zones and the report workflow) |
 
@@ -121,6 +121,7 @@ Dates are AD, taken from the files and git history.
 | 2026-12-14 | **V1 finished: admin zone management.** Settings page shows a zone map drawn from the PostGIS boundaries and resident locations, a zone table (ward, area, locations, status), and add / edit / (de)activate on the live API; overlaps are rejected by the server. Boundary text helpers with unit tests; Playwright test for zones. Checked in the browser against the real backend | `admin-portal/src/zones.tsx`, `src/geo.ts` |
 | 2026-12-14 | **V2 (T4): citizen requests and reports.** Migration `0003` (`reports`, `report_events`, `report_photos`); photo upload (JPEG/PNG/WebP ≤ 5 MB, type checked from the file bytes, private storage, served after a permission check); `POST/GET /reports` with GPS point + accuracy, capture time, waste amount, home-location fallback, zone from the point, 10 reports/hour limit; columns ready for verification (V3) and the priority score (V4); sanitation-risk table per category. Mobile Report, My reports, details and Home on the API; camera or gallery photo. 34 pytest tests pass; checked in the browser (report in Zone B1 with GPS ±12 m) and with a real photo upload | `backend/app/modules/reports/`, `mobile/src/app/resident/report/` |
 | 2026-12-14 | **V3 (T5): municipal verification.** `POST /reports/{id}/verify` (urgency 1–5), `/reject` (reason shown to the citizen), `/assign` (active collector of the report's ward, or organization-wide; reassign allowed), `/close` (resolution shown to the citizen); allowed only for admins or supervisors of the ward, with `expectedVersion` (409 `VERSION_CONFLICT`) and status rules (409 `INVALID_STATUS`); each step writes a history event, an optional staff-only note and an audit event. Collectors see the reports assigned to them. Admin portal **Reports page on the API** (`src/reports.tsx`: Open filter by default, ward/status/search, details with GPS link, reporter contact, photos and history, CSV). Seed adds a Ward B collector (`collector-b@safairoute.local`). 39 pytest and 9 Playwright tests pass; checked in the browser: verified and assigned R-0001 in the portal and saw each step in the resident's app | `backend/app/modules/reports/service.py`, `admin-portal/src/reports.tsx` |
+| 2026-12-14 | **V4 (T6): priority scoring, algorithm stage 2.** Pure function `priority()` with the proposal's exact weights and the normalization table above; missed-collection history counted with PostGIS within 50 m over 30 days; every staff report DTO carries `priority { score, factors[] }` for VERIFIED/ASSIGNED reports; `GET /reports?sort=priority` returns the priority list (input for route planning). Portal Reports page sorts highest priority first, shows a Priority column and a factor-by-factor breakdown table. 7 new tests (formula, worked example, caps, ranking through the API, nearby history); 46 pytest and 9 Playwright tests pass; checked in the browser on real data | `backend/app/modules/reports/priority.py`, `admin-portal/src/reports.tsx` |
 
 ## 5. Task plan
 
@@ -137,7 +138,7 @@ Status values: **Todo**, **In progress**, **Done**. Supervisor suggestions are m
 | V1 | PostGIS, ward zones (polygons) and collection locations with coordinates; the citizen's zone is found from their location | T1, T2 | Seeded study-ward zones; registering a resident from a map pin or GPS point puts them in the right zone | Must · **Done 2026-12-14** (real study-ward boundaries still needed from the team) |
 | V2 | Citizen requests and reports: type, description, **GPS point and timestamp captured automatically**, photo, estimated waste amount (small / medium / large) | T4 | Submit a missed-collection report with a photo from the mobile app | Must · **Done 2026-12-14** |
 | V3 | Admin verification: verify (set urgency 1–5), reject, assign, close; status history; citizen sees the status | T5 | The Reports page in the admin portal on real data; the citizen's "My reports" updates | Must · **Done 2026-12-14** |
-| V4 | **Priority scoring (algorithm stage 2)** with the proposal's exact weights; unit-tested function; admin list sorted by score with each factor shown | T6 | Two verified requests ranked differently, with the score breakdown explained | Must |
+| V4 | **Priority scoring (algorithm stage 2)** with the proposal's exact weights; unit-tested function; admin list sorted by score with each factor shown | T6 | Two verified requests ranked differently, with the score breakdown explained | Must · **Done 2026-12-14** |
 | V5 | **[S-2] Driver GPS sharing with accuracy filtering**: high-accuracy mode, drop readings worse than ~30 m, drop impossible jumps (speed check), send every ~5 s / 10 m while the route screen is open | T12 | Raw vs. filtered points for the same walk; explain each filter | Must |
 | V6 | **[S-1] In-app notifications, first part**: a notification record when a report changes status; notification list in the mobile app | T14 | Admin verifies a report → the citizen sees a notification | Should |
 | V7 | Vehicles: number, capacity, status; assign a driver | T3 | Admin vehicle list | Should |
@@ -151,9 +152,11 @@ Status values: **Todo**, **In progress**, **Done**. Supervisor suggestions are m
 | Waiting time (0.25) | Time since verification | hours ÷ 72, capped at 1 |
 | Estimated waste amount (0.20) | Chosen by the citizen | small 0.33, medium 0.66, large 1 |
 | Sanitation risk (0.15) | Fixed per report type: illegal dumping 0.9, roadside pile 0.8, overflowing bin 0.7, missed collection 0.6, other 0.5, extra-collection request 0.4 (`backend/app/modules/reports/categories.py`) | table value |
-| Missed-collection history (0.10) | Missed-collection reports at the same place in the last 30 days | count ÷ 3, capped at 1 |
+| Missed-collection history (0.10) | Other missed-collection reports (not rejected) within **50 m** in the last 30 days (PostGIS `ST_DWithin`) | count ÷ 3, capped at 1 |
 
-The normalization rules are the team's addition; the proposal gives only the weights. Explain them in the report.
+The normalization rules are the team's addition; the proposal gives only the weights. Explain them in the report. The score is shown out of 100 (sum of weight × value × 100) and is computed on every read, because the waiting time grows. Only VERIFIED and ASSIGNED reports are scored.
+
+**Worked example** (from `backend/tests/test_priority.py`): urgency 4 (0.8), waited 36 h (0.5), large (1.0), illegal dumping (0.9), 1 nearby miss (0.333) → 24.0 + 12.5 + 20.0 + 13.5 + 3.3 = **73.3**.
 
 **Technical notes**
 - Changing the Docker image to `postgis/postgis:16` keeps the existing data (same PostgreSQL major version). The migration runs `CREATE EXTENSION postgis`.
@@ -188,7 +191,7 @@ The syllabus says the mid-term defence is in the **12th week** of the semester, 
 | T3 | Vehicles (number, capacity, status) and driver assignment | §5.1.3 municipal | API + admin page replacing the demo fleet data | Todo |
 | T4 | Citizen requests and reports: type, description, GPS point, timestamp, photo upload | §5.1.3 citizen, §5.3.1 step 2 | API + mobile report and request screens on real data | **Done** |
 | T5 | Admin verification flow: verify, reject, assign, close; citizen sees status | §5.3.1 steps 2 and 6 | Admin Reports page on real data; status history | **Done** |
-| T6 | **Algorithm stage 2: priority scoring** with the proposal's exact weights; factors normalized to 0–1 | §5.3.3 step 2 | Pure function + unit tests; admin list sorted by score, showing each factor | Todo |
+| T6 | **Algorithm stage 2: priority scoring** with the proposal's exact weights; factors normalized to 0–1 | §5.3.3 step 2 | Pure function + unit tests; admin list sorted by score, showing each factor | **Done** |
 | T7 | **Algorithm stage 3: demand aggregation** (cluster nearby verified requests; total demand per cluster) | §5.3.3 step 3 | Clustering function + unit tests; clusters shown on the admin map | Todo |
 | T8 | Distance and travel time between points (OSRM, with Haversine as fallback) | §5.3.3 step 4 | Distance-matrix service + tests | Todo |
 | T9 | **Algorithm stage 4: route optimization** from the vehicle's position, with capacity and priority | §5.3.3 step 4 | Route generator + unit tests; admin "Generate route" → review → publish | Todo |

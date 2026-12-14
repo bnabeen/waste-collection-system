@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -41,9 +41,15 @@ def list_reports(
     open_only: Annotated[bool, Query(alias="open")] = False,
     service_area_id: Annotated[uuid.UUID | None, Query(alias="serviceAreaId")] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    sort: Literal["newest", "priority"] = "newest",
 ):
-    """Residents: their own reports, newest first. Admins and supervisors: reports in their wards."""
-    return {"items": service.list_reports(db, auth, status=status, open_only=open_only, service_area_id=service_area_id, limit=limit)}
+    """Residents: their own reports, newest first. Admins and supervisors: reports in their wards.
+    `sort=priority` (staff only) returns the priority list: verified, open reports by score, highest first."""
+    return {
+        "items": service.list_reports(
+            db, auth, status=status, open_only=open_only, service_area_id=service_area_id, limit=limit, by_priority=sort == "priority"
+        )
+    }
 
 
 @router.get("/reports/{report_id}")

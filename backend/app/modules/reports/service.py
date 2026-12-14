@@ -13,7 +13,7 @@ from datetime import timedelta
 
 from fastapi import Request
 from sqlalchemy import exists, func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from ...errors import AppError, conflict, field_error, forbidden, not_found
 from ...lib.audit import write_audit
@@ -23,6 +23,7 @@ from ...lib.request_info import iso, utcnow
 from ...models import CollectionLocation, Report, ReportEvent, ReportPhoto, RoleAssignment, User
 from .categories import OPEN_STATUSES
 from .photos import can_view, photo_dto
+from .priority import MISSED_RADIUS_M, MISSED_WINDOW, SCORED_STATUSES, priority, to_dto
 from .schemas import AssignIn, CloseIn, RejectIn, ReportIn, VerifyIn
 
 MAX_REPORTS_PER_HOUR = 10
@@ -37,7 +38,7 @@ def reference(number: int) -> str:
     return f"R-{number:04d}"
 
 
-def _dto(report: Report, lat: float, lng: float, *, staff: bool, history: bool = False) -> dict:
+def _dto(report: Report, lat: float, lng: float, *, staff: bool, history: bool = False, missed: int = 0) -> dict:
     data = {
         "id": str(report.id),
         "reference": reference(report.number),
@@ -61,6 +62,14 @@ def _dto(report: Report, lat: float, lng: float, *, staff: bool, history: bool =
         # your contact information").
         data["reporter"] = {"id": str(report.reporter.id), "displayName": report.reporter.display_name, "phone": report.reporter.phone}
         data["assignedTo"] = {"id": str(report.assigned_to.id), "displayName": report.assigned_to.display_name} if report.assigned_to else None
+        # Algorithm stage 2: only verified, still-open reports are ranked. Computed on every read,
+        # because the waiting-time factor grows with the clock.
+        data["priority"] = None
+        if report.status in SCORED_STATUSES and report.urgency and report.verified_at:
+            data["priority"] = to_dto(*priority(
+                urgency=report.urgency, verified_at=report.verified_at, now=utcnow(), waste_amount=report.waste_amount,
+                category=report.category, missed_nearby=missed,
+            ))
     if history:
         data["history"] = [
             {
@@ -75,8 +84,29 @@ def _dto(report: Report, lat: float, lng: float, *, staff: bool, history: bool =
     return data
 
 
+def _missed_nearby():
+    """Correlated count for the missed-collection-history factor: other missed-collection reports
+    (not rejected) within MISSED_RADIUS_M metres of this one in the last 30 days."""
+    other = aliased(Report)
+    return (
+        select(func.count())
+        .select_from(other)
+        .where(
+            other.organization_id == Report.organization_id,
+            other.id != Report.id,
+            other.category == "MISSED_COLLECTION",
+            other.status != "REJECTED",
+            other.created_at > func.now() - MISSED_WINDOW,
+            func.ST_DWithin(func.geography(other.location), func.geography(Report.location), MISSED_RADIUS_M),
+        )
+        .correlate(Report)
+        .scalar_subquery()
+    )
+
+
 def _with_point(db: Session, query):
-    return db.execute(query.add_columns(func.ST_Y(Report.location), func.ST_X(Report.location))).unique().all()
+    """Rows of (report, latitude, longitude, missed-collection count nearby)."""
+    return db.execute(query.add_columns(func.ST_Y(Report.location), func.ST_X(Report.location), _missed_nearby())).unique().all()
 
 
 def create_report(db: Session, request: Request, auth: AuthContext, data: ReportIn) -> dict:
@@ -154,7 +184,8 @@ def create_report(db: Session, request: Request, auth: AuthContext, data: Report
 
 
 def list_reports(
-    db: Session, auth: AuthContext, *, status: str | None, open_only: bool, service_area_id: uuid.UUID | None, limit: int
+    db: Session, auth: AuthContext, *, status: str | None, open_only: bool, service_area_id: uuid.UUID | None, limit: int,
+    by_priority: bool = False,
 ) -> list[dict]:
     """Staff: reports in their wards. Collectors: reports assigned to them. Residents: the reports they sent."""
     staff = has_any_role(auth, ["ADMIN", "SUPERVISOR"])
@@ -173,18 +204,25 @@ def list_reports(
         query = query.where(Report.status == status)
     if open_only:
         query = query.where(Report.status.in_(OPEN_STATUSES))
-    return [_dto(r, lat, lng, staff=staff) for r, lat, lng in _with_point(db, query)]
+    if by_priority:
+        # The priority list (input to route planning): verified, open reports, highest score first.
+        assert_any_role(auth, ["ADMIN", "SUPERVISOR"])
+        query = query.where(Report.status.in_(SCORED_STATUSES))
+    items = [_dto(r, lat, lng, staff=staff, missed=missed) for r, lat, lng, missed in _with_point(db, query)]
+    if by_priority:
+        items.sort(key=lambda r: (-r["priority"]["score"], r["createdAt"]))
+    return items
 
 
 def get_report(db: Session, auth: AuthContext, report_id: uuid.UUID) -> dict:
     row = _with_point(db, select(Report).where(Report.id == report_id, Report.organization_id == auth.organization_id))
     if not row:
         raise not_found("Report not found.")
-    report, lat, lng = row[0]
+    report, lat, lng, missed = row[0]
     if not can_view(auth, report):
         raise not_found("Report not found.")  # do not reveal that someone else's report exists
     staff = has_role(auth, ["ADMIN", "SUPERVISOR"], report.service_area_id)
-    return _dto(report, lat, lng, staff=staff, history=True)
+    return _dto(report, lat, lng, staff=staff, history=True, missed=missed)
 
 
 
