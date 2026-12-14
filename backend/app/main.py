@@ -16,6 +16,7 @@ from .modules import service_areas
 from .modules.auth.router import router as auth_router
 from .modules.locations.router import router as locations_router
 from .modules.reports.router import router as reports_router
+from .modules.tracking.router import router as tracking_router
 from .modules.users.router import router as users_router
 from .modules.zones.router import router as zones_router
 
@@ -54,6 +55,7 @@ def create_app() -> FastAPI:
     app.include_router(zones_router, prefix=API_PREFIX, tags=["zones"])
     app.include_router(locations_router, prefix=API_PREFIX, tags=["collection locations"])
     app.include_router(reports_router, prefix=API_PREFIX, tags=["reports"])
+    app.include_router(tracking_router, prefix=API_PREFIX, tags=["tracking"])
     return app
 
 

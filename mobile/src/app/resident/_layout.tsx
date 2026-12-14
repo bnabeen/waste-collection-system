@@ -3,7 +3,7 @@ import { Redirect, Tabs } from 'expo-router';
 import { tabIcon, useTabBarScreenOptions } from '@/components/navigation/tabOptions';
 import { useAppStore } from '@/store/appStore';
 
-/** Resident tabs: Home, Schedule, Report (stack), Profile (stack). */
+/** Resident tabs: Home, Schedule (stack, with the live vehicle view), Report (stack), Profile (stack). */
 export default function ResidentTabsLayout() {
   const screenOptions = useTabBarScreenOptions();
   const role = useAppStore((s) => s.role);

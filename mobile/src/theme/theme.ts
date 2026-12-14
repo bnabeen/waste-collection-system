@@ -40,6 +40,11 @@ export const colors = {
   mapLand: '#E3EBDD',
   mapArea: '#D4E2CF',
   mapRoad: '#FFFFFF',
+  // Live vehicle map (OpenStreetMap tiles): vehicle marker, its GPS accuracy circle, home marker.
+  mapVehicle: '#E6A23C',
+  mapAccuracy: 'rgba(230, 162, 60, 0.18)',
+  mapHome: '#176B47',
+  mapAttribution: 'rgba(255, 255, 255, 0.85)',
   // Calendar day cell (Resident / Schedule).
   dayCell: '#EEF2EE',
 } as const;
@@ -78,6 +83,8 @@ export const sizes = {
   minTouch: 44,
   tabItemWidth: 83,
   tabItemHeight: 53,
+  liveMapHeight: 260,
+  mapMarker: 18,
 } as const;
 
 export const fontFamily = {

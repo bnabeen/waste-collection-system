@@ -93,6 +93,23 @@ test('route selection and vehicle assignment', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Optimized (demo)', exact: true })).toBeDisabled();
 });
 
+test('live tracking lists the sharing vehicle and explains dropped GPS readings', async ({ page }) => {
+  await page.goto('/routes');
+  const panel = page.locator('.tracking-panel');
+  await expect(panel.getByRole('heading', { name: 'Live vehicle tracking' })).toBeVisible();
+  await expect(panel.getByRole('table', { name: 'Vehicles sharing location' })).toContainText('Team 02 collector');
+  await expect(panel).toContainText('8 readings');
+  await expect(panel).toContainText('6 kept');
+  await expect(panel).toContainText('Impossible jump (> 90 km/h) 1');
+  await expect(panel).toContainText('Poor accuracy (> 30 m) 1');
+  const map = panel.getByRole('img', { name: /GPS track of Team 02 collector: 6 readings kept, 2 dropped/ });
+  await expect(map.locator('.track-dropped')).toHaveCount(2);
+  await panel.getByLabel('Show raw readings').uncheck();
+  await expect(map.locator('.track-dropped')).toHaveCount(0);
+  await expect(map.locator('.track-kept')).toHaveCount(1);
+  await expect(map.locator('.track-now')).toBeVisible();
+});
+
 test('staff invitation, permissions and settings persist', async ({ page }) => {
   await page.goto('/users');
   await expect(page.getByRole('cell', { name: 'Resident 01', exact: true })).toBeVisible();

@@ -1,7 +1,9 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { AppHeader, Button, EmptyState, ListItemCard, RouteMap, Screen, StatusChip } from '@/components/ui';
+import { AppHeader, AppText, Button, Card, EmptyState, ListItemCard, Notice, RouteMap, Screen, StatusChip } from '@/components/ui';
+import { useLocationSharing } from '@/hooks/useLocationSharing';
 import { pendingStops } from '@/lib/stops';
 import { COLLECTOR } from '@/mocks/data';
 import { useAppStore } from '@/store/appStore';
@@ -14,10 +16,35 @@ export default function RouteScreen() {
   const stops = useAppStore((s) => s.stops);
   const pending = pendingStops(stops);
   const next = pending[0];
+  // Location is shared while this screen is in view (supervisor suggestion S-2; V5).
+  const [focused, setFocused] = useState(false);
+  const [paused, setPaused] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+  const sharing = useLocationSharing(focused && !paused);
 
   return (
     <Screen>
       <AppHeader title="Route" subtitle="Follow the assigned collection sequence." />
+      <Card>
+        <View style={styles.row}>
+          <StatusChip
+            label={paused ? 'Location paused' : sharing.status === 'on' ? 'Sharing location' : sharing.status === 'error' ? 'Location off' : 'Starting GPS…'}
+            tone={paused || sharing.status === 'error' ? 'warning' : 'success'}
+          />
+          {sharing.lastFix ? <AppText variant="meta">GPS ±{Math.round(sharing.lastFix.accuracyM)} m</AppText> : null}
+        </View>
+        <AppText variant="meta">
+          {sharing.sent} sent · {sharing.droppedOnPhone + sharing.droppedOnServer} dropped as inaccurate
+          {sharing.waiting ? ` · ${sharing.waiting} waiting to send` : ''}
+        </AppText>
+        <Button label={paused ? 'Resume sharing' : 'Pause sharing'} variant="secondary" onPress={() => setPaused(!paused)} />
+      </Card>
+      {sharing.error ? <Notice tone="danger" message={sharing.error} /> : null}
       <RouteMap />
       <View style={styles.row}>
         <StatusChip label={`Route ${COLLECTOR.route}`} />

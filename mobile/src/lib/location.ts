@@ -1,4 +1,5 @@
 import * as Location from 'expo-location';
+import { Platform } from 'react-native';
 
 import type { LatLng } from '@/api/auth';
 
@@ -21,4 +22,28 @@ export async function currentPosition(): Promise<Fix> {
   } catch {
     throw new LocationError('Could not get your location. Turn on location services and try again.');
   }
+}
+
+export type WatchFix = { latitude: number; longitude: number; accuracy: number | null; speed: number | null; heading: number | null; timestamp: number };
+
+/**
+ * Continuous high-accuracy GPS readings. Native uses expo-location. On web the browser API is used
+ * directly: expo-location 58.0.x on web emits readings under the browser's watch id but registers
+ * the callback under its own counter, and stops the watch when the two differ.
+ */
+export async function watchPosition(onFix: (fix: WatchFix) => void, onError: (message: string) => void): Promise<{ remove: () => void }> {
+  if (Platform.OS === 'web') {
+    if (!('geolocation' in navigator)) throw new LocationError('This browser cannot share location.');
+    const id = navigator.geolocation.watchPosition(
+      (p) => onFix({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy, speed: p.coords.speed, heading: p.coords.heading, timestamp: p.timestamp }),
+      (e) => onError(e.code === e.PERMISSION_DENIED ? 'Location permission was not given. Allow location for this site.' : 'GPS signal lost. Waiting for a new fix.'),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
+    );
+    return { remove: () => navigator.geolocation.clearWatch(id) };
+  }
+  const subscription = await Location.watchPositionAsync(
+    { accuracy: Location.Accuracy.BestForNavigation, timeInterval: 5000, distanceInterval: 10 },
+    (p) => onFix({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy, speed: p.coords.speed, heading: p.coords.heading, timestamp: p.timestamp }),
+  );
+  return { remove: () => subscription.remove() };
 }

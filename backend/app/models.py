@@ -279,3 +279,22 @@ class ReportPhoto(Base):
     created_at: Mapped[datetime] = _created_at()
 
     report: Mapped[Report | None] = relationship(back_populates="photos")
+
+
+class VehiclePosition(Base):
+    """One GPS reading from a collector's phone, kept whether or not it passed the filter (V5, S-2)."""
+
+    __tablename__ = "vehicle_positions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    collector_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    trip_id: Mapped[uuid.UUID | None] = mapped_column()
+    location: Mapped[Any] = mapped_column(Point)
+    accuracy_m: Mapped[float] = mapped_column(Float)
+    speed_mps: Mapped[float | None] = mapped_column(Float)
+    heading_deg: Mapped[float | None] = mapped_column(Float)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = _created_at()
+    accepted: Mapped[bool] = mapped_column()
+    reject_reason: Mapped[str | None] = mapped_column(String(20))

@@ -178,3 +178,15 @@ export const reportsApi = {
   assign: (id: string, body: Versioned & { collectorId: string }) => reportAction(id, 'assign', body),
   close: (id: string, body: Versioned & { resolution: string }) => reportAction(id, 'close', body),
 };
+
+// ───────── Vehicle tracking (mirrors backend/app/modules/tracking/service.py) ─────────
+
+export type RejectReason = 'POOR_ACCURACY' | 'IMPOSSIBLE_JUMP' | 'OUT_OF_ORDER' | 'STALE' | 'FUTURE_TIME';
+export type TrackPosition = { latitude: number; longitude: number; accuracyM: number; speedMps: number | null; headingDeg: number | null; recordedAt: string };
+export type LiveVehicle = { collector: { id: string; displayName: string }; tripId: string | null; position: TrackPosition };
+export type TrackPoint = TrackPosition & { accepted: boolean; rejectReason: RejectReason | null };
+
+export const trackingApi = {
+  live: () => api<{ items: LiveVehicle[] }>('/tracking/live').then(r => r.items),
+  track: (collectorId: string, hours = 12) => api<{ collector: { id: string; displayName: string }; points: TrackPoint[] }>(`/tracking/collectors/${collectorId}/positions?hours=${hours}`),
+};
