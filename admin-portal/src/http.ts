@@ -141,6 +141,8 @@ export const zonesApi = {
 // ───────── Citizen reports (mirrors backend/app/modules/reports/service.py `_dto`) ─────────
 
 export type ReportStatus = 'SUBMITTED' | 'VERIFIED' | 'ASSIGNED' | 'CLOSED' | 'REJECTED';
+export type PriorityFactor = { key: string; label: string; value: string; weight: number; normalized: number; points: number };
+export type PriorityScore = { score: number; factors: PriorityFactor[] };
 export type ApiReport = {
   id: string;
   reference: string;
@@ -160,6 +162,8 @@ export type ApiReport = {
   version: number;
   reporter?: { id: string; displayName: string; phone: string | null };
   assignedTo?: { id: string; displayName: string } | null;
+  /** Algorithm stage 2 (staff only): set for VERIFIED and ASSIGNED reports, otherwise null. */
+  priority?: PriorityScore | null;
   history?: { type: string; status: ReportStatus; message: string | null; internalNote?: string | null; at: string }[];
 };
 

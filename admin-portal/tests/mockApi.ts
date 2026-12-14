@@ -23,6 +23,20 @@ export async function mockApi(page: Page) {
     { id: 'c0000000-0000-4000-8000-000000000002', code: 'B1', name: 'Zone B1', serviceArea: areas[1], active: true, version: 1, boundary: rect(85.338, 27.672, 85.346, 27.679) as unknown, areaSqM: 616000, locationCount: 0 },
   ];
   const locations = [{ id: 'd0000000-0000-4000-8000-000000000001', label: 'Home of Resident 01', address: null, latitude: 27.675, longitude: 85.334, zone: { id: zones[0].id, code: 'A1', name: 'Zone A1' }, serviceArea: areas[0], resident: { id: users[2].id, displayName: 'Resident 01' }, active: true, version: 1 }];
+  // Same formula as backend/app/modules/reports/priority.py, with no waiting time and no missed history.
+  const RISK: Record<string, number> = { ILLEGAL_DUMPING: 0.9, MISSED_COLLECTION: 0.6 };
+  const AMOUNT: Record<string, number> = { SMALL: 0.33, MEDIUM: 0.66, LARGE: 1 };
+  const scoreOf = (r: { urgency: number | null; status: string; category: string; wasteAmount: string }) => {
+    if (!r.urgency || !['VERIFIED', 'ASSIGNED'].includes(r.status)) return null;
+    const factors = [
+      { key: 'urgency', label: 'Urgency', value: `${r.urgency} of 5`, weight: 0.3, normalized: r.urgency / 5 },
+      { key: 'waitingTime', label: 'Waiting time', value: '0.0 h since verification', weight: 0.25, normalized: 0 },
+      { key: 'wasteAmount', label: 'Estimated waste amount', value: r.wasteAmount.toLowerCase(), weight: 0.2, normalized: AMOUNT[r.wasteAmount] },
+      { key: 'sanitationRisk', label: 'Sanitation risk', value: r.category.replace('_', ' ').toLowerCase(), weight: 0.15, normalized: RISK[r.category] },
+      { key: 'missedHistory', label: 'Missed-collection history', value: '0 nearby in 30 days', weight: 0.1, normalized: 0 },
+    ].map(f => ({ ...f, points: Math.round(f.normalized * f.weight * 1000) / 10 }));
+    return { score: Math.round(factors.reduce((t, f) => t + f.normalized * f.weight * 100, 0) * 10) / 10, factors };
+  };
   const report = (n: number, category: string, area: number, zone: number, status: string, urgency: number | null, description: string) => ({
     id: `e0000000-0000-4000-8000-00000000000${n}`, reference: `R-000${n}`, category, description, wasteAmount: 'MEDIUM', status,
     location: { latitude: 27.675, longitude: 85.334 + area * 0.008, accuracyM: 9, source: 'GPS' }, serviceArea: areas[area],
@@ -81,9 +95,9 @@ export async function mockApi(page: Page) {
       target.version += 1;
       return json(route, { zone: target });
     }
-    if (path === '/reports' && req.method() === 'GET') return json(route, { items: reports.map(({ history: _history, ...r }) => r) });
+    if (path === '/reports' && req.method() === 'GET') return json(route, { items: reports.map(({ history: _history, ...r }) => ({ ...r, priority: scoreOf(r) })) });
     const rd = /^\/reports\/([^/]+)$/.exec(path);
-    if (rd) return json(route, { report: reports.find(r => r.id === rd[1]) });
+    if (rd) { const found = reports.find(r => r.id === rd[1])!; return json(route, { report: { ...found, priority: scoreOf(found) } }); }
     const ra = /^\/reports\/([^/]+)\/(verify|reject|assign|close)$/.exec(path);
     if (ra) {
       const target = reports.find(r => r.id === ra[1])!;
@@ -96,7 +110,7 @@ export async function mockApi(page: Page) {
       target.status = step.to;
       target.version += 1;
       target.history.push({ type: ra[2].toUpperCase(), status: step.to, message: step.message(body), internalNote: null, at: '2026-12-14T05:00:00Z' });
-      return json(route, { report: target });
+      return json(route, { report: { ...target, priority: scoreOf(target) } });
     }
     const m = /^\/users\/([^/]+)\/(access|suspend|reactivate)$/.exec(path);
     if (m) {

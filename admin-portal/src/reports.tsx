@@ -11,10 +11,10 @@ const AMOUNT_LABEL = { SMALL: 'Small', MEDIUM: 'Medium', LARGE: 'Large' } as con
 const URGENCY = ['1 · Can wait', '2 · Low', '3 · Normal', '4 · High', '5 · Urgent (health risk)'];
 const POLL_MS = 15_000;
 
-type Row = { id: string; reference: string; issue: string; ward: string; submitted: string; urgency: string; status: string; collector: string };
+type Row = { id: string; reference: string; issue: string; ward: string; submitted: string; score: string; status: string; collector: string };
 const columns: Column<Row>[] = [
   { label: 'Report', key: 'reference', width: 100 }, { label: 'Issue', key: 'issue', width: 190 }, { label: 'Ward · zone', key: 'ward', width: 150 },
-  { label: 'Submitted', key: 'submitted', width: 150 }, { label: 'Urgency', key: 'urgency', width: 90 }, { label: 'Status', key: 'status', width: 130 },
+  { label: 'Submitted', key: 'submitted', width: 150 }, { label: 'Priority', key: 'score', width: 90 }, { label: 'Status', key: 'status', width: 130 },
   { label: 'Collector', key: 'collector', width: 150 },
 ];
 
@@ -34,6 +34,7 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
   const [query, setQuery] = useState('');
   const [ward, setWard] = useState('');
   const [status, setStatus] = useState<'' | 'OPEN' | ReportStatus>('OPEN');
+  const [sort, setSort] = useState<'priority' | 'newest'>('priority');
   const [modal, setModal] = useState<ModalSpec | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -50,10 +51,12 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
   const visible = useMemo(() => (reports ?? []).filter(r =>
     (!ward || r.serviceArea.id === ward)
     && (!status || (status === 'OPEN' ? !['CLOSED', 'REJECTED'].includes(r.status) : r.status === status))
-    && (!query || `${r.reference} ${CATEGORY_LABEL[r.category]} ${r.description} ${r.reporter?.displayName ?? ''}`.toLowerCase().includes(query.toLowerCase()))), [reports, ward, status, query]);
+    && (!query || `${r.reference} ${CATEGORY_LABEL[r.category]} ${r.description} ${r.reporter?.displayName ?? ''}`.toLowerCase().includes(query.toLowerCase())))
+    // Priority order: scored (verified, open) reports highest first, then the rest newest first.
+    .sort((a, b) => sort === 'priority' ? (b.priority?.score ?? -1) - (a.priority?.score ?? -1) : 0), [reports, ward, status, query, sort]);
   const rows = useMemo<Row[]>(() => visible.map(r => ({
     id: r.id, reference: r.reference, issue: CATEGORY_LABEL[r.category] ?? r.category, ward: `${r.serviceArea.name}${r.zone ? ` · ${r.zone.code}` : ''}`,
-    submitted: when(r.createdAt), urgency: r.urgency ? String(r.urgency) : '—', status: STATUS_LABEL[r.status], collector: r.assignedTo?.displayName ?? '—',
+    submitted: when(r.createdAt), score: r.priority ? r.priority.score.toFixed(1) : '—', status: STATUS_LABEL[r.status], collector: r.assignedTo?.displayName ?? '—',
   })), [visible]);
   const wards = useMemo(() => [...new Map((reports ?? []).map(r => [r.serviceArea.id, r.serviceArea])).values()], [reports]);
 
@@ -115,8 +118,8 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
   }
 
   function download() {
-    exportCSV('reports', ['Report', 'Issue', 'Ward', 'Zone', 'Submitted', 'Urgency', 'Status', 'Collector', 'Latitude', 'Longitude', 'Description'],
-      visible.map(r => [r.reference, CATEGORY_LABEL[r.category] ?? r.category, r.serviceArea.name, r.zone?.code ?? '', r.createdAt, r.urgency ?? '', STATUS_LABEL[r.status], r.assignedTo?.displayName ?? '', r.location.latitude, r.location.longitude, r.description]));
+    exportCSV('reports', ['Report', 'Issue', 'Ward', 'Zone', 'Submitted', 'Urgency', 'Priority', 'Status', 'Collector', 'Latitude', 'Longitude', 'Description'],
+      visible.map(r => [r.reference, CATEGORY_LABEL[r.category] ?? r.category, r.serviceArea.name, r.zone?.code ?? '', r.createdAt, r.urgency ?? '', r.priority?.score ?? '', STATUS_LABEL[r.status], r.assignedTo?.displayName ?? '', r.location.latitude, r.location.longitude, r.description]));
   }
 
   if (loadError && !reports) return <Card><p role="alert">{loadError}</p><Button onClick={load}>Retry</Button></Card>;
@@ -129,6 +132,7 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
       <input className="search" type="search" aria-label="Search reports" placeholder="Search reports" value={query} onChange={e => setQuery(e.target.value)} />
       <select aria-label="Filter by ward" value={ward} onChange={e => setWard(e.target.value)}><option value="">All wards</option>{wards.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
       <select aria-label="Filter by status" value={status} onChange={e => setStatus(e.target.value as typeof status)}><option value="OPEN">Open</option><option value="">All statuses</option>{(Object.keys(STATUS_LABEL) as ReportStatus[]).map(s => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}</select>
+      <select aria-label="Sort reports" value={sort} onChange={e => setSort(e.target.value as typeof sort)}><option value="priority">Highest priority first</option><option value="newest">Newest first</option></select>
       <Button onClick={load}>Refresh</Button>
       <Button onClick={download}>Export CSV</Button>
     </div>
@@ -139,6 +143,7 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
       <p>{r.description}</p>
       <p>{r.serviceArea.name}{r.zone ? ` · Zone ${r.zone.code}` : ''} · {r.location.source === 'GPS' ? `GPS ±${Math.round(r.location.accuracyM ?? 0)} m` : 'Home location'} · <a href={`https://www.openstreetmap.org/?mlat=${r.location.latitude}&mlon=${r.location.longitude}#map=18/${r.location.latitude}/${r.location.longitude}`} target="_blank" rel="noreferrer">{r.location.latitude.toFixed(5)}, {r.location.longitude.toFixed(5)}</a></p>
       <p>Waste: {AMOUNT_LABEL[r.wasteAmount]} · taken {when(r.capturedAt)} · received {when(r.createdAt)}{r.reporter ? ` · by ${r.reporter.displayName}${r.reporter.phone ? ` (${r.reporter.phone})` : ''}` : ''}</p>
+      {r.priority && <PriorityBreakdown priority={r.priority} />}
       {r.photos.length > 0 && <div className="report-photos">{r.photos.map(p => <a key={p.id} href={p.url} target="_blank" rel="noreferrer"><img src={p.url} alt={`Photo for ${r.reference}`} /></a>)}</div>}
       {r.history && <ol className="report-history" aria-label="History">{r.history.map((h, i) => <li key={i}><strong>{STATUS_LABEL[h.status]}</strong> · {when(h.at)}{h.message && <> · {h.message}</>}{h.internalNote && <em> · Staff note: {h.internalNote}</em>}</li>)}</ol>}
       {open && <div className="actions">
@@ -150,4 +155,17 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
     </Card>}
     {modal && <FormDialog spec={modal} close={() => setModal(null)} saving={saving} />}
   </div>;
+}
+
+/** How the score was made (proposal §5.3.3): each factor's input, its 0–1 value, weight and points. */
+function PriorityBreakdown({ priority }: { priority: NonNullable<ApiReport['priority']> }) {
+  return <table className="priority-table" aria-label="Priority score breakdown">
+    <thead><tr><th>Factor</th><th>Input</th><th>Value 0–1</th><th>Weight</th><th>Points</th></tr></thead>
+    <tbody>{priority.factors.map(f => <tr key={f.key}>
+      <td>{f.label}</td><td>{f.value}</td>
+      <td><span className="priority-bar" aria-hidden="true"><span style={{ width: `${f.normalized * 100}%` }} /></span>{f.normalized.toFixed(2)}</td>
+      <td>× {f.weight.toFixed(2)}</td><td>{f.points.toFixed(1)}</td>
+    </tr>)}</tbody>
+    <tfoot><tr><td colSpan={4}>Priority score (out of 100)</td><td><strong>{priority.score.toFixed(1)}</strong></td></tr></tfoot>
+  </table>;
 }

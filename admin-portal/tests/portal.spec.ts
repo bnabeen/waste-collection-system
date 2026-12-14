@@ -25,7 +25,11 @@ test('all seven pages render with local SVGs and no browser errors', async ({ pa
 
 test('reports load from the API and go through verify, assign and close', async ({ page }) => {
   await page.goto('/reports');
-  await expect(page.getByRole('button', { name: 'Select R-0001' })).toBeVisible();
+  // Highest priority first: only R-0002 is verified, so it leads and is selected, with its score explained.
+  await expect(page.getByRole('row').nth(1)).toContainText('R-0002');
+  const breakdown = page.getByRole('table', { name: 'Priority score breakdown' });
+  await expect(breakdown).toContainText('Urgency');
+  await expect(breakdown.getByRole('row').last()).toContainText('40.2'); // 0.30·0.6 + 0.20·0.66 + 0.15·0.6
   await page.getByLabel('Filter by ward').selectOption('Ward A');
   await expect(page.getByRole('button', { name: 'Select R-0002' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Select R-0001' }).click();
@@ -39,6 +43,8 @@ test('reports load from the API and go through verify, assign and close', async 
   await page.getByRole('button', { name: 'Verify report' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'R-0001 verified.' })).toBeVisible();
   await expect(page.getByText('Verified · urgency 4')).toBeVisible();
+  // Verification gives a score (urgency 4, medium amount, illegal dumping): 0.30·0.8 + 0.20·0.66 + 0.15·0.9 = 50.7
+  await expect(page.getByRole('table', { name: 'Priority score breakdown' }).getByRole('row').last()).toContainText('50.7');
 
   await page.getByRole('button', { name: 'Assign collector' }).click();
   await expect(page.getByLabel('Collector', { exact: true })).toHaveValue('Team 02 collector · 9800000002');
