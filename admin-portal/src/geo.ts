@@ -45,19 +45,44 @@ export function formatBoundary(boundary: Boundary): string {
   return rings[0].slice(0, -1).map(([lng, lat]) => `${lat}, ${lng}`).join('\n');
 }
 
+// ───────── OpenStreetMap tiles (Web Mercator "slippy map" maths, no map library) ─────────
+// https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames
+
+export const TILE = 256;
+
+/** World pixel position of [longitude, latitude] at zoom z. */
+export function worldPixel([lng, lat]: number[], z: number): [number, number] {
+  const scale = TILE * 2 ** z;
+  const r = (Math.max(-85, Math.min(85, lat)) * Math.PI) / 180;
+  return [((lng + 180) / 360) * scale, ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * scale];
+}
+
 /**
- * Projects longitude/latitude onto an SVG of the given width. Longitude is scaled by
- * cos(latitude) so shapes keep their real proportions at Kathmandu's latitude.
+ * The tiles and projection for a width × height street map that shows every point, at the highest
+ * zoom (≤ maxZoom) where they fit in 80% of the box. `project` gives SVG coordinates on top of the tiles.
  */
-export function projector(points: number[][], width: number, padding = 16, maxHeight = Infinity) {
-  if (!points.length) return { height: 0, project: (_: number[]) => [0, 0] as [number, number] };
-  const lngs = points.map(p => p[0]), lats = points.map(p => p[1]);
-  const [minLng, maxLng, minLat, maxLat] = [Math.min(...lngs), Math.max(...lngs), Math.min(...lats), Math.max(...lats)];
-  const kx = Math.cos(((minLat + maxLat) / 2) * Math.PI / 180);
-  const spanX = Math.max((maxLng - minLng) * kx, 1e-9), spanY = Math.max(maxLat - minLat, 1e-9);
-  // Fit the width, but never grow taller than maxHeight (a straight north-south track has almost no width).
-  const scale = Math.min((width - padding * 2) / spanX, (maxHeight - padding * 2) / spanY);
-  const height = Math.round(spanY * scale + padding * 2);
-  const left = (width - spanX * scale) / 2;
-  return { height, project: ([lng, lat]: number[]): [number, number] => [left + (lng - minLng) * kx * scale, padding + (maxLat - lat) * scale] };
+export function tileView(points: number[][], width: number, height: number, maxZoom = 19, minZoom = 3) {
+  const pts = points.length ? points : [[85.3674, 27.6975]];
+  let z = maxZoom;
+  for (; z > minZoom; z--) {
+    const px = pts.map(p => worldPixel(p, z));
+    const w = Math.max(...px.map(p => p[0])) - Math.min(...px.map(p => p[0]));
+    const h = Math.max(...px.map(p => p[1])) - Math.min(...px.map(p => p[1]));
+    if (w <= width * 0.8 && h <= height * 0.8) break;
+  }
+  const px = pts.map(p => worldPixel(p, z));
+  const cx = (Math.min(...px.map(p => p[0])) + Math.max(...px.map(p => p[0]))) / 2;
+  const cy = (Math.min(...px.map(p => p[1])) + Math.max(...px.map(p => p[1]))) / 2;
+  const left = cx - width / 2, top = cy - height / 2, max = 2 ** z;
+  const tiles: { key: string; url: string; x: number; y: number }[] = [];
+  for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + width) / TILE); tx++) {
+    for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + height) / TILE); ty++) {
+      if (ty < 0 || ty >= max) continue;
+      tiles.push({ key: `${z}/${tx}/${ty}`, url: `https://tile.openstreetmap.org/${z}/${((tx % max) + max) % max}/${ty}.png`, x: tx * TILE - left, y: ty * TILE - top });
+    }
+  }
+  const project = (p: number[]): [number, number] => { const [x, y] = worldPixel(p, z); return [x - left, y - top]; };
+  /** Metres per pixel at a latitude, for drawing GPS accuracy circles. */
+  const metresPerPixel = (lat: number) => (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** z;
+  return { z, tiles, project, metresPerPixel };
 }
