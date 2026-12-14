@@ -15,3 +15,4 @@ export { RouteMap } from './RouteMap';
 export { TextLink } from './TextLink';
 export { WeekCalendar } from './WeekCalendar';
 export { PickerField } from './PickerField';
+export { LiveMap } from './LiveMap';

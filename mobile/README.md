@@ -32,6 +32,7 @@ Press `w` for web, or scan the QR code with Expo Go. The app opens on **Welcome*
 | `/welcome`, `/sign-in`, `/create-account`, `/reset-password` | Shared auth screens (1:14, 1:38, 1:66, 1:99) |
 | `/resident` | Home (1:122) |
 | `/resident/schedule` | Schedule (1:168) |
+| `/resident/schedule/vehicle` | Live collection vehicle (no Figma frame; built from theme tokens) |
 | `/resident/report` | Report issue (1:233) |
 | `/resident/report/mine` | My reports (1:280) |
 | `/resident/report/[id]` | Report details (1:326) |

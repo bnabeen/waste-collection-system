@@ -49,13 +49,15 @@ export function formatBoundary(boundary: Boundary): string {
  * Projects longitude/latitude onto an SVG of the given width. Longitude is scaled by
  * cos(latitude) so shapes keep their real proportions at Kathmandu's latitude.
  */
-export function projector(points: number[][], width: number, padding = 16) {
+export function projector(points: number[][], width: number, padding = 16, maxHeight = Infinity) {
   if (!points.length) return { height: 0, project: (_: number[]) => [0, 0] as [number, number] };
   const lngs = points.map(p => p[0]), lats = points.map(p => p[1]);
   const [minLng, maxLng, minLat, maxLat] = [Math.min(...lngs), Math.max(...lngs), Math.min(...lats), Math.max(...lats)];
   const kx = Math.cos(((minLat + maxLat) / 2) * Math.PI / 180);
   const spanX = Math.max((maxLng - minLng) * kx, 1e-9), spanY = Math.max(maxLat - minLat, 1e-9);
-  const scale = (width - padding * 2) / spanX;
+  // Fit the width, but never grow taller than maxHeight (a straight north-south track has almost no width).
+  const scale = Math.min((width - padding * 2) / spanX, (maxHeight - padding * 2) / spanY);
   const height = Math.round(spanY * scale + padding * 2);
-  return { height, project: ([lng, lat]: number[]): [number, number] => [padding + (lng - minLng) * kx * scale, padding + (maxLat - lat) * scale] };
+  const left = (width - spanX * scale) / 2;
+  return { height, project: ([lng, lat]: number[]): [number, number] => [left + (lng - minLng) * kx * scale, padding + (maxLat - lat) * scale] };
 }

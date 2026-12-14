@@ -38,7 +38,7 @@ The examiners will compare the final report with the proposal, so explain each d
 | Routing engine | OSRM | Not built | Not started |
 | Route optimization | Google OR-Tools | Not built | Not started. The backend is Python, so OR-Tools can run in-process if used |
 | Notifications | Firebase Cloud Messaging | Not built | Not started |
-| Vehicle GPS | ESP32 + GPS module (phone allowed in testing, §5.2.3) | Not built | Not started |
+| Vehicle GPS | ESP32 + GPS module (phone allowed in testing, §5.2.3) | Collector's phone (expo-location, high accuracy) | Phone done; ESP32 not started |
 | Version control | Git + GitHub | Git | Done |
 
 ## 3. Module tracker
@@ -54,6 +54,7 @@ Status values: **Done**, **Partial**, **Demo** (UI on sample data only), **Not s
 | View collection schedule for their area | Not started | Demo (`src/mocks/data.ts`) | Demo |
 | Notification before scheduled collection | Not started | Not started | Not started |
 | Notification when the vehicle is approaching | Not started | Not started | Not started |
+| See the collection vehicle live on a map (distance, rough arrival time) | Done (`GET /tracking/my-vehicles`, vehicles of the resident's ward only) | Done (Home card, Schedule → "Where is the collection vehicle?", OpenStreetMap map) | **Done** (arrival time is straight-line until OSRM) |
 | Request additional collection | Done (category `ADDITIONAL_COLLECTION`) | Done (Report screen) | **Done** |
 | Report missed collection, illegal dumping, roadside waste (GPS, timestamp, photo, description) | Done (GPS point + accuracy, capture time, photos, waste amount; zone found from the point) | Done (GPS captured on open, camera or gallery photo, home location fallback) | **Done** |
 | Track status of own requests and reports | Done (`GET /reports`, history) | Done (My reports, details with history and photo) | **Done** (verify / assign / close / reject messages show in the history) |
@@ -69,7 +70,7 @@ Status values: **Done**, **Partial**, **Demo** (UI on sample data only), **Not s
 | Register and manage vehicles and drivers | Not started (drivers are user accounts) | Demo (Routes) | Partial |
 | Manage collection schedules | Not started | Demo (Collections) | Demo |
 | Generate optimized routes | Not started | Demo ("Optimize" saves a flag) | Demo |
-| Live vehicle location and route progress on the dashboard | Not started | Demo (static drawing) | Demo |
+| Live vehicle location and route progress on the dashboard | Done (live positions, raw and filtered track) | Done (Routes: live tracking panel); route progress still demo | Partial (no route progress until routes are built) |
 | Reports and statistics | Not started | Demo (Overview, Analytics) | Demo |
 
 ### 3.3 Driver / collector (proposal §5.1.3)
@@ -79,7 +80,7 @@ Status values: **Done**, **Partial**, **Demo** (UI on sample data only), **Not s
 | Secure login | Done | Done | **Done** |
 | View assigned route and upcoming collection zones | Not started | Demo | Demo |
 | Mark collection zones completed (arrival and completion time) | Not started | Demo | Demo |
-| Share vehicle location by GPS | Not started | Not started | Not started |
+| Share vehicle location by GPS | Done (filtered and stored, every reading kept with its reason) | Done (Route screen: high accuracy, every ~5 s / 10 m, pause button, sent/dropped counts) | **Done** (foreground only; phone GPS, ESP32 is T22) |
 | Report road blockage, delay, vehicle problem | Not started | Not started | Not started |
 
 ### 3.4 Algorithm (proposal §5.3.3)
@@ -121,6 +122,7 @@ Dates are AD, taken from the files and git history.
 | 2026-12-14 | **V1 finished: admin zone management.** Settings page shows a zone map drawn from the PostGIS boundaries and resident locations, a zone table (ward, area, locations, status), and add / edit / (de)activate on the live API; overlaps are rejected by the server. Boundary text helpers with unit tests; Playwright test for zones. Checked in the browser against the real backend | `admin-portal/src/zones.tsx`, `src/geo.ts` |
 | 2026-12-14 | **V2 (T4): citizen requests and reports.** Migration `0003` (`reports`, `report_events`, `report_photos`); photo upload (JPEG/PNG/WebP ≤ 5 MB, type checked from the file bytes, private storage, served after a permission check); `POST/GET /reports` with GPS point + accuracy, capture time, waste amount, home-location fallback, zone from the point, 10 reports/hour limit; columns ready for verification (V3) and the priority score (V4); sanitation-risk table per category. Mobile Report, My reports, details and Home on the API; camera or gallery photo. 34 pytest tests pass; checked in the browser (report in Zone B1 with GPS ±12 m) and with a real photo upload | `backend/app/modules/reports/`, `mobile/src/app/resident/report/` |
 | 2026-12-14 | **V3 (T5): municipal verification.** `POST /reports/{id}/verify` (urgency 1–5), `/reject` (reason shown to the citizen), `/assign` (active collector of the report's ward, or organization-wide; reassign allowed), `/close` (resolution shown to the citizen); allowed only for admins or supervisors of the ward, with `expectedVersion` (409 `VERSION_CONFLICT`) and status rules (409 `INVALID_STATUS`); each step writes a history event, an optional staff-only note and an audit event. Collectors see the reports assigned to them. Admin portal **Reports page on the API** (`src/reports.tsx`: Open filter by default, ward/status/search, details with GPS link, reporter contact, photos and history, CSV). Seed adds a Ward B collector (`collector-b@safairoute.local`). 39 pytest and 9 Playwright tests pass; checked in the browser: verified and assigned R-0001 in the portal and saw each step in the resident's app | `backend/app/modules/reports/service.py`, `admin-portal/src/reports.tsx` |
+| 2026-12-14 | **V5 (T12) [S-2]: driver GPS sharing with accuracy filtering, and live vehicle for residents.** Migration `0004` (`vehicle_positions`, every reading kept with `accepted` / `reject_reason`). Filter in `tracking/gps_filter.py`: accuracy > 30 m, jump > 25 m/s after subtracting both accuracy radii (a dropped jump is not used as the reference), time > 2 min ahead or > 1 h old, out of order. `POST /tracking/positions` (batches), `GET /tracking/live`, `GET /tracking/collectors/{id}/positions` (raw vs filtered), `GET /tracking/my-vehicles` (resident: nearest vehicle of their ward, distance, rough arrival time, "near" within 200 m). Mobile: collector Route screen shares location while open (high accuracy, ~5 s / 10 m, phone drops > 30 m, upload every 10 s, pause/resume, sent/dropped counts); resident Home card and a live map screen (OpenStreetMap tiles, home and vehicle markers, accuracy ring) refreshed every 5 s. Portal Routes page: live tracking panel with the raw and filtered track and each dropped reading labelled with its reason. 53 pytest and 10 Playwright tests pass; checked in the browser with a simulated walk (a 1.1 km jump and a 55 m reading dropped; the resident saw the vehicle approach and the "near" notice). On web, location is read with the browser API directly because expo-location 58.0.24 stops its own web watch after the first reading | `backend/app/modules/tracking/`, `mobile/src/hooks/useLocationSharing.ts`, `mobile/src/app/resident/schedule/vehicle.tsx`, `admin-portal/src/tracking.tsx` |
 | 2026-12-14 | **V4 (T6): priority scoring, algorithm stage 2.** Pure function `priority()` with the proposal's exact weights and the normalization table above; missed-collection history counted with PostGIS within 50 m over 30 days; every staff report DTO carries `priority { score, factors[] }` for VERIFIED/ASSIGNED reports; `GET /reports?sort=priority` returns the priority list (input for route planning). Portal Reports page sorts highest priority first, shows a Priority column and a factor-by-factor breakdown table. 7 new tests (formula, worked example, caps, ranking through the API, nearby history); 46 pytest and 9 Playwright tests pass; checked in the browser on real data | `backend/app/modules/reports/priority.py`, `admin-portal/src/reports.tsx` |
 
 ## 5. Task plan
@@ -139,7 +141,7 @@ Status values: **Todo**, **In progress**, **Done**. Supervisor suggestions are m
 | V2 | Citizen requests and reports: type, description, **GPS point and timestamp captured automatically**, photo, estimated waste amount (small / medium / large) | T4 | Submit a missed-collection report with a photo from the mobile app | Must · **Done 2026-12-14** |
 | V3 | Admin verification: verify (set urgency 1–5), reject, assign, close; status history; citizen sees the status | T5 | The Reports page in the admin portal on real data; the citizen's "My reports" updates | Must · **Done 2026-12-14** |
 | V4 | **Priority scoring (algorithm stage 2)** with the proposal's exact weights; unit-tested function; admin list sorted by score with each factor shown | T6 | Two verified requests ranked differently, with the score breakdown explained | Must · **Done 2026-12-14** |
-| V5 | **[S-2] Driver GPS sharing with accuracy filtering**: high-accuracy mode, drop readings worse than ~30 m, drop impossible jumps (speed check), send every ~5 s / 10 m while the route screen is open | T12 | Raw vs. filtered points for the same walk; explain each filter | Must |
+| V5 | **[S-2] Driver GPS sharing with accuracy filtering**: high-accuracy mode, drop readings worse than ~30 m, drop impossible jumps (speed check), send every ~5 s / 10 m while the route screen is open | T12 | Raw vs. filtered points for the same walk; explain each filter | Must · **Done 2026-12-14** (plus the resident's live vehicle view) |
 | V6 | **[S-1] In-app notifications, first part**: a notification record when a report changes status; notification list in the mobile app | T14 | Admin verifies a report → the citizen sees a notification | Should |
 | V7 | Vehicles: number, capacity, status; assign a driver | T3 | Admin vehicle list | Should |
 | V8 | Diagrams for the report: use case, ER diagram, report-lifecycle state diagram | D2 | Printouts or slides | Should |
@@ -197,7 +199,7 @@ The syllabus says the mid-term defence is in the **12th week** of the semester, 
 | T9 | **Algorithm stage 4: route optimization** from the vehicle's position, with capacity and priority | §5.3.3 step 4 | Route generator + unit tests; admin "Generate route" → review → publish | Todo |
 | T10 | Real map in the admin portal (OpenStreetMap tiles): zones, requests, clusters, route line | §4.1 | Replaces the static drawing on the Routes page | Todo |
 | T11 | Driver app: assigned route, stop list and map, mark stop arrived and completed | §5.1.3 driver, §5.3.1 step 6 | Collector screens on real data; arrival and completion times saved | Todo |
-| T12 | **[S-2]** Driver GPS sharing with accuracy filtering (high-accuracy mode, discard poor readings, reject impossible jumps) | §5.1.3 driver, §4.2 | Location API + mobile background or foreground tracking | Todo |
+| T12 | **[S-2]** Driver GPS sharing with accuracy filtering (high-accuracy mode, discard poor readings, reject impossible jumps) | §5.1.3 driver, §4.2 | Location API + mobile background or foreground tracking | **Done** (foreground, while the route screen is open) |
 | T13 | Live vehicle position on the admin map | §5.3.1 step 4 | Admin map updates every few seconds | Todo |
 | T14 | **[S-1]** Notifications, first part: notification records + in-app list; sent on report status change | §4.1 | API + notification screen in the mobile app | Todo |
 | D1 | Progress report: chapters 1–3 complete, chapter 4 partial, following the syllabus format | Syllabus | Report draft | Todo |

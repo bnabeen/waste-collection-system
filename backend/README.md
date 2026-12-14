@@ -88,6 +88,7 @@ table is unused and can be dropped.
 | `reports` | Citizen requests and reports: `number` (shown as `R-0001`), category, description, waste amount, `location` Point + GPS accuracy + source (`GPS` or `HOME`), `captured_at` (phone time) and `created_at` (server time), status `SUBMITTED / VERIFIED / ASSIGNED / CLOSED / REJECTED`, `urgency` 1–5, verifier, assigned collector, `version` |
 | `report_events` | Append-only status history; `public_message` for the citizen, `internal_note` for staff only |
 | `report_photos` | Photo files in `UPLOAD_DIR` (random file name, type, size, SHA-256); `report_id` empty until a report claims the photo |
+| `vehicle_positions` | Every GPS reading a collector's phone sent: `location` Point, accuracy, speed, heading, `recorded_at` (phone) and `received_at` (server), `trip_id`, `accepted` and `reject_reason` (`POOR_ACCURACY`, `IMPOSSIBLE_JUMP`, `OUT_OF_ORDER`, `STALE`, `FUTURE_TIME`). Rejected readings are kept so the raw and filtered tracks can be compared |
 
 Extra CHECK constraints (in `0001_auth_init.sql`): role scope matches its area, email or phone present,
 email stored lower-case, a password is required for every non-invited account.
@@ -117,6 +118,10 @@ email stored lower-case, a password is required for every non-invited account.
 | `POST /reports/{id}/reject` | Admin; supervisor of the ward | SUBMITTED or VERIFIED → REJECTED; `reason` is shown to the citizen |
 | `POST /reports/{id}/assign` | Admin; supervisor of the ward | VERIFIED or ASSIGNED → ASSIGNED; `collectorId` must be an active collector of the ward (or organization-wide). 422 on `collectorId`, 409 `NO_CHANGE` |
 | `POST /reports/{id}/close` | Admin; supervisor of the ward | VERIFIED or ASSIGNED → CLOSED; `resolution` is shown to the citizen |
+| `POST /tracking/positions` | Collector | Batch of 1–100 GPS readings (`latitude`, `longitude`, `accuracyM`, `speedMps`, `headingDeg`, `recordedAt`) plus optional `tripId`. Every reading is stored; the filter marks each one kept or dropped. Returns `{ accepted, rejected: { REASON: count } }` |
+| `GET /tracking/live` | Admin; supervisor (collectors of their wards) | Latest kept position of each collector who shared in the last 10 minutes |
+| `GET /tracking/collectors/{id}/positions` | Admin; supervisor of the collector's ward | Raw and filtered track: every reading of the last `hours` (1–72, default 12) with `accepted` and `rejectReason` |
+| `GET /tracking/my-vehicles` | Resident | Vehicles serving the resident's ward that shared in the last 5 minutes: latest position only (no track), `distanceM` and `etaMinutes` from the home location, `near` within 200 m. Nearest first |
 | `GET /users` | Admin; supervisor (own areas) | List with `q`, `role`, `status`, `serviceAreaId`, cursor pagination (`limit` ≤ 100) |
 | `POST /staff-invitations` | Admin | Create an INVITED collector / supervisor / admin and a 72-hour invitation link |
 | `POST /users/{id}/invitations` | Admin | New link for a pending invitation |
@@ -161,3 +166,14 @@ or suspended, access changes and suspension revoke the user's sessions.
 14. **Photo upload is two steps** (`POST /report-photos`, then `photoIds` in `POST /reports`) instead of the
     design's upload-permission flow (§15.2), because photos are stored on the API server's disk, not in object storage.
     No virus scanning or EXIF removal yet; files are private and only served after a permission check.
+15. **Vehicle GPS comes from the collector's phone** (proposal §5.2.3 allows a phone for testing; the ESP32 device is
+    task T22). The filter (`app/modules/tracking/gps_filter.py`, supervisor suggestion S-2) uses the team's
+    thresholds: accuracy worse than 30 m, a jump faster than 25 m/s (90 km/h) after subtracting both accuracy
+    radii, a time more than 2 minutes ahead of the server or more than 1 hour old, and a reading not newer than the
+    last kept one. A dropped jump does not become the reference, so one bad fix cannot drag the track. The phone
+    also drops readings worse than 30 m before sending. Snapping to roads (OSRM `match`) is task T19.
+    Tracking runs only while the route screen is open (foreground), not as a background service.
+16. **The resident's arrival time is a rough estimate**: straight-line distance × 1.4 (road factor) at 15 km/h,
+    rounded up, until OSRM road distances are added (T8). Residents see only the latest position of vehicles
+    serving their ward, never the track. The mobile map uses OpenStreetMap tiles with the required attribution;
+    heavy use needs our own tile server or a provider (OSM tile usage policy).

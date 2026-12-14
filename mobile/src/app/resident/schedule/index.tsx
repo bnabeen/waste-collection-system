@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 
 import { AppHeader, AppText, Button, ListItemCard, Notice, Screen, WeekCalendar } from '@/components/ui';
@@ -13,6 +14,7 @@ export default function Schedule() {
   return (
     <Screen>
       <AppHeader title="Schedule" subtitle="Plan ahead for your next pickup." />
+      <Button label="Where is the collection vehicle?" variant="secondary" onPress={() => router.push('/resident/schedule/vehicle')} />
       <WeekCalendar
         monthLabel={CALENDAR.monthLabel}
         weekdays={CALENDAR.weekdays}

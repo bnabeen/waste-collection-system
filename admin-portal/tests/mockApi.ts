@@ -55,6 +55,14 @@ export async function mockApi(page: Page) {
     assign: { from: ['VERIFIED', 'ASSIGNED'], to: 'ASSIGNED', message: () => 'A collection team has been assigned.' },
     close: { from: ['VERIFIED', 'ASSIGNED'], to: 'CLOSED', message: b => `Resolved: ${b.resolution}` },
   };
+  // A collector's walk as the server stores it: kept readings plus one GPS jump and one poor reading.
+  const fixAgo = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+  const walk = [0, 1, 2, 3, 4, 5].map(i => ({
+    latitude: 27.6822 - i * 0.0001, longitude: 85.334, accuracyM: 8, speedMps: 5, headingDeg: 180, recordedAt: fixAgo(60 - i * 10), accepted: true, rejectReason: null as string | null,
+  }));
+  walk.splice(3, 0, { ...walk[2], latitude: 27.6922, recordedAt: fixAgo(32), accepted: false, rejectReason: 'IMPOSSIBLE_JUMP' });
+  walk.splice(5, 0, { ...walk[4], accuracyM: 55, recordedAt: fixAgo(22), accepted: false, rejectReason: 'POOR_ACCURACY' });
+  const sharer = { id: users.find(u => u.primaryRole === 'COLLECTOR')?.id ?? 'c0000000-0000-4000-8000-000000000001', displayName: 'Team 02 collector' };
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
   await page.route('**/api/v1/**', async route => {
@@ -112,6 +120,8 @@ export async function mockApi(page: Page) {
       target.history.push({ type: ra[2].toUpperCase(), status: step.to, message: step.message(body), internalNote: null, at: '2026-12-14T05:00:00Z' });
       return json(route, { report: { ...target, priority: scoreOf(target) } });
     }
+    if (path === '/tracking/live') { const { accepted: _a, rejectReason: _r, ...position } = walk.at(-1)!; return json(route, { items: [{ collector: sharer, tripId: null, position }] }); }
+    if (path === `/tracking/collectors/${sharer.id}/positions`) return json(route, { collector: sharer, points: walk });
     const m = /^\/users\/([^/]+)\/(access|suspend|reactivate)$/.exec(path);
     if (m) {
       const target = users.find(u => u.id === m[1])!;

@@ -1,0 +1,163 @@
+"""Vehicle location sharing (proposal §5.1.3 driver, supervisor suggestion S-2; task T12 / V5).
+
+Collectors send batches of GPS readings while the route screen is open. Every reading is stored,
+with the filter's verdict (`gps_filter.py`), so staff can compare the raw and filtered tracks.
+Only accepted readings are used for the live map, for residents and later for route planning.
+"""
+
+import math
+import uuid
+from datetime import timedelta
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from ...errors import not_found
+from ...lib.authz import AuthContext, area_scope, assert_any_role
+from ...lib.geo import point_sql
+from ...lib.request_info import iso, utcnow
+from ...models import CollectionLocation, RoleAssignment, User, VehiclePosition
+from . import gps_filter
+from .schemas import PositionsIn
+
+LIVE_WINDOW = timedelta(minutes=10)  # a vehicle with no accepted fix for 10 minutes is "not sharing"
+RESIDENT_WINDOW = timedelta(minutes=5)
+# Rough arrival estimate until road routing (OSRM, task T8) exists: straight-line distance × 1.4
+# for street detours, at 15 km/h, a typical stop-and-go collection speed. Team assumption.
+ROAD_FACTOR = 1.4
+AVERAGE_SPEED_MPS = 15 / 3.6
+NEAR_M = 200
+
+
+def _reading(p: VehiclePosition, lat: float, lng: float) -> gps_filter.Reading:
+    return gps_filter.Reading(lat, lng, p.accuracy_m, p.recorded_at)
+
+
+def record_positions(db: Session, auth: AuthContext, data: PositionsIn) -> dict:
+    assert_any_role(auth, ["COLLECTOR"])
+    now = utcnow()
+    last = db.execute(
+        select(VehiclePosition, func.ST_Y(VehiclePosition.location), func.ST_X(VehiclePosition.location))
+        .where(VehiclePosition.collector_id == auth.user_id, VehiclePosition.accepted)
+        .order_by(VehiclePosition.recorded_at.desc())
+        .limit(1)
+    ).first()
+    last_reading = _reading(*last) if last else None
+
+    points = sorted(data.points, key=lambda p: p.recorded_at)
+    readings = [gps_filter.Reading(p.latitude, p.longitude, p.accuracy_m, p.recorded_at) for p in points]
+    verdicts = gps_filter.run(readings, last_reading, now)
+    trip_id = uuid.UUID(data.trip_id) if data.trip_id else None
+    for p, reason in zip(points, verdicts, strict=True):
+        db.add(
+            VehiclePosition(
+                organization_id=auth.organization_id, collector_id=auth.user_id, trip_id=trip_id,
+                location=point_sql(p.latitude, p.longitude), accuracy_m=p.accuracy_m, speed_mps=p.speed_mps,
+                heading_deg=p.heading_deg, recorded_at=p.recorded_at, accepted=reason is None, reject_reason=reason,
+            )
+        )
+    db.commit()
+    accepted = sum(r is None for r in verdicts)
+    rejected: dict[str, int] = {}
+    for r in verdicts:
+        if r:
+            rejected[r] = rejected.get(r, 0) + 1
+    return {"accepted": accepted, "rejected": rejected}
+
+
+def _collector_scope(auth: AuthContext):
+    """Collectors an admin or supervisor may watch: everyone for admins; for supervisors, collectors
+    who work in one of their wards or organization-wide."""
+    scope = area_scope(auth, ["ADMIN", "SUPERVISOR"])
+    if scope == "ALL":
+        return None
+    return (
+        select(RoleAssignment.user_id)
+        .where(RoleAssignment.role == "COLLECTOR", or_(RoleAssignment.service_area_id.in_(scope), RoleAssignment.service_area_id.is_(None)))
+    )
+
+
+def _latest_accepted(db: Session, organization_id: uuid.UUID, since, collector_ids=None):
+    """The newest accepted reading of each collector since `since` (PostgreSQL DISTINCT ON)."""
+    query = (
+        select(VehiclePosition, func.ST_Y(VehiclePosition.location), func.ST_X(VehiclePosition.location), User.display_name)
+        .join(User, User.id == VehiclePosition.collector_id)
+        .where(VehiclePosition.organization_id == organization_id, VehiclePosition.accepted, VehiclePosition.recorded_at > since, User.status == "ACTIVE")
+        .order_by(VehiclePosition.collector_id, VehiclePosition.recorded_at.desc())
+        .distinct(VehiclePosition.collector_id)
+    )
+    if collector_ids is not None:
+        query = query.where(VehiclePosition.collector_id.in_(collector_ids))
+    return db.execute(query).all()
+
+
+def _position_dto(p: VehiclePosition, lat: float, lng: float) -> dict:
+    return {
+        "latitude": lat, "longitude": lng, "accuracyM": p.accuracy_m, "speedMps": p.speed_mps,
+        "headingDeg": p.heading_deg, "recordedAt": iso(p.recorded_at),
+    }
+
+
+def live_vehicles(db: Session, auth: AuthContext) -> list[dict]:
+    assert_any_role(auth, ["ADMIN", "SUPERVISOR"])
+    rows = _latest_accepted(db, auth.organization_id, utcnow() - LIVE_WINDOW, _collector_scope(auth))
+    return [
+        {"collector": {"id": str(p.collector_id), "displayName": name}, "tripId": str(p.trip_id) if p.trip_id else None, "position": _position_dto(p, lat, lng)}
+        for p, lat, lng, name in rows
+    ]
+
+
+def collector_track(db: Session, auth: AuthContext, collector_id: uuid.UUID, hours: int) -> dict:
+    """Every reading (accepted and dropped) of one collector, oldest first, for the raw-vs-filtered view."""
+    assert_any_role(auth, ["ADMIN", "SUPERVISOR"])
+    scope = _collector_scope(auth)
+    query = select(User).where(User.id == collector_id, User.organization_id == auth.organization_id)
+    if scope is not None:
+        query = query.where(User.id.in_(scope))
+    collector = db.scalar(query)
+    if collector is None:
+        raise not_found("Collector not found.")
+    rows = db.execute(
+        select(VehiclePosition, func.ST_Y(VehiclePosition.location), func.ST_X(VehiclePosition.location))
+        .where(VehiclePosition.collector_id == collector_id, VehiclePosition.recorded_at > utcnow() - timedelta(hours=hours))
+        .order_by(VehiclePosition.recorded_at)
+        .limit(5000)
+    ).all()
+    return {
+        "collector": {"id": str(collector.id), "displayName": collector.display_name},
+        "points": [{**_position_dto(p, lat, lng), "accepted": p.accepted, "rejectReason": p.reject_reason} for p, lat, lng in rows],
+    }
+
+
+def _distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    a = gps_filter.Reading(lat1, lng1, 0, utcnow())
+    b = gps_filter.Reading(lat2, lng2, 0, utcnow())
+    return gps_filter.distance_m(a, b)
+
+
+def vehicles_for_resident(db: Session, auth: AuthContext) -> dict:
+    """Collection vehicles serving the resident's ward that are sharing their location now, nearest
+    first, with distance and a rough arrival time to the resident's home. Residents see only the
+    latest position (no track) and only while the driver is sharing."""
+    assert_any_role(auth, ["RESIDENT"])
+    home = db.execute(
+        select(CollectionLocation, func.ST_Y(CollectionLocation.location), func.ST_X(CollectionLocation.location))
+        .where(CollectionLocation.resident_id == auth.user_id, CollectionLocation.active)
+    ).first()
+    area_id = home[0].service_area_id if home else next((a.service_area_id for a in auth.assignments if a.role == "RESIDENT"), None)
+    if area_id is None:
+        return {"home": None, "vehicles": []}
+    serving = select(RoleAssignment.user_id).where(
+        RoleAssignment.role == "COLLECTOR", or_(RoleAssignment.service_area_id == area_id, RoleAssignment.service_area_id.is_(None))
+    )
+    vehicles = []
+    for p, lat, lng, name in _latest_accepted(db, auth.organization_id, utcnow() - RESIDENT_WINDOW, serving):
+        item = {"id": str(p.collector_id), "label": name, "position": _position_dto(p, lat, lng), "distanceM": None, "etaMinutes": None, "near": False}
+        if home:
+            d = _distance_m(home[1], home[2], lat, lng)
+            item["distanceM"] = round(d)
+            item["etaMinutes"] = max(1, math.ceil(d * ROAD_FACTOR / AVERAGE_SPEED_MPS / 60))
+            item["near"] = d <= NEAR_M
+        vehicles.append(item)
+    vehicles.sort(key=lambda v: v["distanceM"] if v["distanceM"] is not None else math.inf)
+    return {"home": {"latitude": home[1], "longitude": home[2]} if home else None, "vehicles": vehicles}
