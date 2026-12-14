@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Card, DataTable, FormDialog, type Column, type ModalSpec } from './components';
 import { formatBoundary, outerRings, parseBoundary } from './geo';
-import { StreetMap } from './streetMap';
+import { GoogleMap, type MapShape } from './googleMap';
 import { ApiError, errorText, isAdmin, usersApi, zonesApi, type ApiLocation, type ApiUser, type ApiZone, type AreaRef } from './http';
 
 type Row = { id: string; code: string; name: string; ward: string; area: string; locations: number; status: string };
@@ -100,6 +100,24 @@ export function ZonesPanel({ me, notify }: { me: ApiUser; notify: (text: string)
   const allPoints = useMemo(() => drawn.flatMap(z => outerRings(z.boundary).flat()), [drawn]);
   const wards = useMemo(() => [...new Map(drawn.map(z => [z.serviceArea.id, z.serviceArea])).values()], [drawn]);
   const switchedOff = (zones ?? []).filter(z => !z.active).length;
+  const selectedId = zone?.id;
+  const shapes = useMemo<MapShape[]>(() => [
+    ...drawn.map((z): MapShape => ({
+      kind: 'polygon', id: `zone-${z.id}`, rings: outerRings(z.boundary), color: wardColour(z.serviceArea.id),
+      fillOpacity: !z.active ? 0.06 : z.id === selectedId ? 0.35 : 0.2, weight: z.id === selectedId ? 3 : 2,
+      title: `${z.code} · ${z.name} · ${z.serviceArea.name}`, onClick: () => setSelected(z.id),
+    })),
+    // Zone code on the top edge of its outline, clear of the locations inside it.
+    ...drawn.map((z): MapShape => {
+      const ring = outerRings(z.boundary)[0].slice(0, -1);
+      const at = ring.reduce((top, p) => (p[1] > top[1] ? p : top), ring[0]);
+      return { kind: 'dot', id: `code-${z.id}`, at, color: wardColour(z.serviceArea.id), size: 8, label: z.code, title: `${z.code} · ${z.name}${z.active ? '' : ' (switched off)'}` };
+    }),
+    ...locations.map((l): MapShape => ({
+      kind: 'dot', id: `loc-${l.id}`, at: [l.longitude, l.latitude], color: '#142d23', size: 10,
+      title: `${l.label}${l.zone ? ` · ${l.zone.code}` : ' · outside every zone'}`,
+    })),
+  ], [drawn, locations, wardColour, selectedId]);
 
   return <Card className="zones-panel">
     <h2>Collection zones</h2>
@@ -108,11 +126,7 @@ export function ZonesPanel({ me, notify }: { me: ApiUser; notify: (text: string)
       : !zones ? <p role="status">Loading zones…</p>
       : <>
         {zones.length > 0 && <>
-          <StreetMap className="zone-map" fit={allPoints} label={`Zone map: ${drawn.map(z => `${z.code} in ${z.serviceArea.name}`).join(', ')}; ${locations.length} collection locations.`}>{project => <>
-            {drawn.map(z => outerRings(z.boundary).map((ring, i) => <polygon key={`${z.id}-${i}`} className={`${z.id === zone?.id ? 'selected' : ''} ${z.active ? '' : 'inactive'}`} points={ring.map(p => project(p).join(',')).join(' ')} fill={wardColour(z.serviceArea.id)} stroke={wardColour(z.serviceArea.id)} onClick={() => setSelected(z.id)}><title>{`${z.code} · ${z.name} · ${z.serviceArea.name}`}</title></polygon>))}
-            {drawn.map(z => { const ring = outerRings(z.boundary)[0]; const pts = ring.slice(0, -1).map(project); const [x, y] = [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length]; return <text key={z.id} x={x} y={y} textAnchor="middle" dominantBaseline="middle">{z.code}</text>; })}
-            {locations.map(l => { const [x, y] = project([l.longitude, l.latitude]); return <circle key={l.id} cx={x} cy={y} r={5}><title>{`${l.label}${l.zone ? ` · ${l.zone.code}` : ' · outside every zone'}`}</title></circle>; })}
-          </>}</StreetMap>
+          <GoogleMap className="zone-map" fit={allPoints} shapes={shapes} label={`Zone map: ${drawn.map(z => `${z.code} in ${z.serviceArea.name}`).join(', ')}; ${locations.length} collection locations.`} />
           {switchedOff > 0 && <label className="toggle"><input type="checkbox" checked={showOff} onChange={e => setShowOff(e.target.checked)} /> Show {switchedOff} switched-off zone{switchedOff === 1 ? '' : 's'} on the map</label>}
           <div className="zone-legend">{wards.map(w => <span key={w.id}><i style={{ background: wardColour(w.id) }} />{w.name}</span>)}<span><i style={{ background: '#142d23', borderRadius: '50%' }} />Collection location</span></div>
         </>}

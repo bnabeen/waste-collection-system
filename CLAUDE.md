@@ -29,7 +29,7 @@ Design documents at the root are the source of truth for planned behaviour, belo
 
 Real so far: the **auth/accounts slice** (sign-in, resident registration, staff invitations, user administration), **zones and collection locations** (PostGIS; the resident's zone is found from their GPS point at registration) and **citizen requests and reports** (GPS point with accuracy, capture time, photos, waste amount) with municipal verification and **priority scoring** (algorithm stage 2, `backend/app/modules/reports/priority.py`, the proposal's exact weights), and **vehicle GPS tracking** (`backend/app/modules/tracking/`: filtered readings from the collector's phone, live positions, raw vs filtered track, the resident's nearest vehicle).
 - The backend has the auth, users, service-area, zones, locations, reports and tracking modules (report photos are stored in `UPLOAD_DIR`, default `backend/uploads/`). Fleet, scheduling, routes, notifications and analytics are not built. The only active ward is the seeded test area (see "Test area").
-- In the admin portal, sign-in, the invitation-accept page (`/invite/:token`), **Users**, **Reports** (`src/reports.tsx`: verify, reject, assign, close) the **collection zones** panel on Settings (`src/zones.tsx`) and the **live tracking** panel on Routes (`src/tracking.tsx`) call the API. Both draw on a real OpenStreetMap street map (`src/streetMap.tsx`, tile maths in `src/geo.ts`). The other pages (Overview, Collections, Routes, Analytics, the rest of Settings) run on demo data that `src/api.ts` keeps in `localStorage`.
+- In the admin portal, sign-in, the invitation-accept page (`/invite/:token`), **Users**, **Reports** (`src/reports.tsx`: verify, reject, assign, close) the **collection zones** panel on Settings (`src/zones.tsx`) and the **live tracking** panel on Routes (`src/tracking.tsx`) call the API. Both draw on Google Maps (Maps JavaScript API, `src/googleMap.tsx`); the key is `VITE_GOOGLE_MAPS_API_KEY` in the git-ignored `admin-portal/.env.local` (see `.env.example`). Without a key the maps show a message instead. Playwright blocks Google, so tests need no key. The portal has no demo data: Overview links to the live pages, and Collections, Analytics and route planning on Routes show "Not built yet" until their backend modules exist.
 - In the mobile app, sign-in, registration (with "Use my current location" via `expo-location`), sign-out the resident's reports (Report, My reports, details, Home's recent activity; `src/api/reports.ts`), the collector's location sharing across the Route tab (`src/hooks/useLocationSharing.ts`, `src/hooks/routeSharing.tsx`; the Route and Stop details maps use `LiveMap` with demo stop coordinates) and the resident's live vehicle map (`resident/schedule/vehicle.tsx`, `src/components/ui/LiveMap.tsx` with OpenStreetMap tiles) call the API. Schedules, notifications, routes and stops come from `src/mocks/data.ts` through `src/store/appStore.ts`.
 - Password reset is not implemented anywhere, because it needs SMS or email delivery.
 
@@ -42,7 +42,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 docker compose up -d --build                              # Postgres 16 + PostGIS on host port 5433 (not 5432)
 .venv\Scripts\python -m alembic upgrade head
-.venv\Scripts\python -m app.seed                          # one test area (Sundarichowk, Pepsicola, 50 m zone P1), admin, two collectors, resident (password = SEED_PASSWORD)
+.venv\Scripts\python -m app.seed                          # one test area (Sundarichowk, Pepsicola, 1 km zone P1), admin, two collectors, resident (password = SEED_PASSWORD)
 .venv\Scripts\python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 4000   # /health, Swagger UI at /docs
 .venv\Scripts\python -m pytest                            # against the smartwaste_test DB
 .venv\Scripts\python -m pytest tests/test_users.py        # one file
@@ -84,7 +84,7 @@ npx expo install <pkg>      # always use this instead of npm install for new pac
 `CORS_ORIGIN` in `backend/.env` lists the portal and mobile-web origins on these ports. If you change a port, change it in all of these places.
 
 ### Test area
-The seed (`app/seed.py`) sets up **one test area**: ward "Sundarichowk, Pepsicola" with zone P1, a circle of 50 m radius around Aksharaa School (27.697516, 85.3674499). It switches every other ward and zone off (nothing is deleted) and moves their staff and residents to the test ward. Registration and reports find a zone only inside that circle.
+The seed (`app/seed.py`) sets up **one test area**: ward "Sundarichowk, Pepsicola" with zone P1, a circle of 1 km radius around Aksharaa School (27.697516, 85.3674499). It switches every other ward and zone off (nothing is deleted) and moves their staff and residents to the test ward. Registration and reports find a zone only inside that circle.
 
 ## Backend architecture
 
@@ -105,7 +105,7 @@ The seed (`app/seed.py`) sets up **one test area**: ward "Sundarichowk, Pepsicol
 ## Admin portal architecture
 
 - `src/http.ts` holds the real API client (`api<T>()`, `ApiError`, `authApi`, `usersApi`) and DTO types that mirror `backend/app/modules/users/dto.py`. Keep the two in sync. It sends `credentials: 'include'` and uses relative `/api/v1`, which the Vite proxy forwards, so the cookie is same-origin. A 401 on a protected call dispatches the `auth:expired` window event.
-- `src/auth.tsx` contains the login and invitation-accept pages. `src/users.tsx` is the live Users page, which polls every 15s. `src/zones.tsx` is the live zones panel on Settings; `src/geo.ts` converts between "latitude, longitude" text and GeoJSON (`[longitude, latitude]`) and projects zones onto the SVG map. `src/App.tsx` holds routing plus every demo page. `src/components.tsx` holds shared UI. `src/data.ts` and `src/api.ts` hold the demo data and its `localStorage` repository.
+- `src/auth.tsx` contains the login and invitation-accept pages. `src/users.tsx` is the live Users page, which polls every 15s. `src/zones.tsx` is the live zones panel on Settings; `src/geo.ts` converts between "latitude, longitude" text and GeoJSON (`[longitude, latitude]`) and projects zones onto the SVG map. `src/App.tsx` holds routing, the Overview links and the "Not built yet" placeholders. `src/components.tsx` holds shared UI; `src/csv.ts` builds CSV exports.
 - Design tokens and responsive styles live in `src/styles.css`. The Figma SVG icons are in `public/assets/`. The UI still uses the brand name "SmartWaste".
 - Only ADMIN and SUPERVISOR accounts can use the portal. Residents and collectors are sent to the mobile app.
 

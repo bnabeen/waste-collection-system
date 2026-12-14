@@ -65,9 +65,8 @@ export async function mockApi(page: Page) {
   const sharer = { id: users.find(u => u.primaryRole === 'COLLECTOR')?.id ?? 'c0000000-0000-4000-8000-000000000001', displayName: 'Team 02 collector' };
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
-  // Street-map tiles: a blank 1×1 PNG, so tests need no internet and never load from OpenStreetMap.
-  const blankTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
-  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: blankTile }));
+  // Google Maps is never loaded in tests (no internet, no key use): the map shows its fallback message.
+  await page.route('https://maps.googleapis.com/**', route => route.abort());
   await page.route('**/api/v1/**', async route => {
     const req = route.request();
     const url = new URL(req.url());

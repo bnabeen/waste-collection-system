@@ -78,7 +78,7 @@ table is unused and can be dropped.
 | --- | --- |
 | `organizations` | Operating municipality (time zone `Asia/Kathmandu`) |
 | `service_areas` | Wards (seed: Ward A, B, C). `boundary` is the union of the ward's active zones |
-| `zones` | Collection zones in a ward, `boundary` MultiPolygon (SRID 4326, GiST index). Active zones may not overlap. Seed: one test zone, P1, a 50 m circle around Aksharaa School, Sundarichowk, Pepsicola (the earlier A1–C2 demo rectangles at Balkumari are switched off) |
+| `zones` | Collection zones in a ward, `boundary` MultiPolygon (SRID 4326, GiST index). Active zones may not overlap. Seed: one test zone, P1, a 1 km circle around Aksharaa School, Sundarichowk, Pepsicola (the earlier A1–C2 demo rectangles at Balkumari are switched off) |
 | `collection_locations` | Points vehicles serve: `location` Point (SRID 4326), zone found automatically. A resident has one active home location |
 | `users` | Every account: residents, collectors, supervisors, admins. `status` INVITED / ACTIVE / SUSPENDED, `version` for optimistic locking |
 | `role_assignments` | Role + scope: ORGANIZATION-wide or one SERVICE_AREA |
@@ -157,7 +157,7 @@ or suspended, access changes and suspension revoke the user's sessions.
 9. **Password reset is not implemented** (needs SMS/email delivery). The app's Reset password screen says so.
 10. Single organization: sign-in looks up the email or phone without an organization selector.
 11. **PostGIS is built into our own image** (`docker/db.Dockerfile`: `postgres:16` plus the PostGIS package) instead of `postgis/postgis`, because that image's different system libraries caused a text-sorting (collation) mismatch with the existing data. Run `docker compose up -d --build` after pulling.
-12. **Testing uses one small area.** The seed creates ward "Sundarichowk, Pepsicola" with one zone, a circle of 50 m radius around Aksharaa School (OpenStreetMap: 27.697516 N, 85.3674499 E), and switches every other ward and zone off (kept, not deleted; staff and residents of those wards are moved to the test ward). Only points inside the circle get a zone, so registration and reports must be made on site (phone GPS error is often 5–20 m, which matters at this size). The full study-ward map can be traced later (QGIS / geojson.io from OpenStreetMap) and loaded through `POST /zones`.
+12. **Testing uses one area.** The seed creates ward "Sundarichowk, Pepsicola" with one zone, a circle of 1 km radius (about 3.1 km²) around Aksharaa School (OpenStreetMap: 27.697516 N, 85.3674499 E), and switches every other ward and zone off (kept, not deleted; staff and residents of those wards are moved to the test ward). Only points inside the circle get a zone. Rerunning the seed resets the zone to this circle. The full study-ward map can be traced later (QGIS / geojson.io from OpenStreetMap) and loaded through `POST /zones`.
 13. **Report statuses follow the proposal**, not `sysem-design.md` §7.2: the proposal says the municipality will
     "verify, assign, monitor, and close" cases, so the states are SUBMITTED → VERIFIED → ASSIGNED → CLOSED, plus
     REJECTED. §7.2's Open / In progress / Resolved / Duplicate states are not used. Every action

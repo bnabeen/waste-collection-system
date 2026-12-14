@@ -50,10 +50,9 @@ The current implementation was inspected directly. The primary project reference
 
 | Reference | What it establishes |
 | --- | --- |
-| `admin-portal/src/App.tsx` | Implemented admin pages, navigation, forms, and demo interactions |
-| `admin-portal/src/components.tsx` | Reusable UI components, chart, map composition, CSV export, and dialog behavior |
-| `admin-portal/src/data.ts` | Existing TypeScript models, sample records, filters, and CSV serialization |
-| `admin-portal/src/api.ts` | Local storage repository and current persistence boundary |
+| `admin-portal/src/App.tsx` | Session gate, navigation, Overview links and "Not built yet" placeholders |
+| `admin-portal/src/components.tsx` | Reusable UI components, tables, CSV download, and dialog behavior |
+| `admin-portal/src/csv.ts` | CSV serialization (quoting, formula neutralization) |
 | `admin-portal/src/styles.css` | Colors, typography, dimensions, and responsive rules |
 | `admin-portal/package.json` and `package-lock.json` | Package scripts, requested dependency ranges, and resolved dependency versions |
 | `admin-portal/README.md` | Windows setup, implemented interactions, and demo assumptions |
@@ -130,17 +129,19 @@ The current application is a React + TypeScript + Vite single-page admin portal 
 | Admin navigation | Seven routes with active navigation states | Authentication and protected routes |
 | Overview | Sample metrics, bar chart, latest reports, attention links | Server-calculated totals and actionable queues |
 | Reports | **Live (v1.6):** search, ward/status filters, verify with urgency, reject, collector assignment, close, history, photos, CSV | Evidence on closing, comments, reopening |
-| Collections | Date filters, create/edit schedule, team and status fields, CSV | Recurrence, task generation, conflict checks, and collector execution |
-| Routes | Route selection, assignment, stop counts, schematic map | Geographic routes, dated runs, actual stop progress, routing integration |
-| Optimize route | Saves a local `optimized` flag | A real planning algorithm and review workflow |
+| Collections | **Not built yet** (demo schedules removed 14 Dec 2026) | Recurrence, task generation, conflict checks, and collector execution |
+| Routes | **Live vehicle tracking (v1.8)**; route planning not built yet (demo routes and schematic map removed 14 Dec 2026) | Geographic routes, dated runs, actual stop progress, routing integration |
+| Optimize route | Not built (the demo flag was removed 14 Dec 2026) | A real planning algorithm and review workflow |
 | Users | Add local staff record and edit role/status | Identity provisioning, invitations, authentication, scoped permissions |
-| Analytics | Fixed sample metrics/chart and filterable sample area rows | Metric definitions, aggregate queries, and time-zone handling |
-| Settings | **Collection zones from the API** (zone map drawn from PostGIS boundaries, add zone, rename, redraw, (de)activate; overlap rejected by the server); waste categories and preferences still local demo values | Street-map tiles (T10), real study-ward boundaries, persistent categories and preferences |
+| Analytics | **Not built yet** (sample metrics and chart removed 14 Dec 2026) | Metric definitions, aggregate queries, and time-zone handling |
+| Settings | **Collection zones from the API** (zone map drawn from PostGIS boundaries, add zone, rename, redraw, (de)activate; overlap rejected by the server); the demo categories and preference toggles were removed 14 Dec 2026 | Street-map tiles (T10), real study-ward boundaries, persistent categories and preferences |
 | CSV | Downloads filtered local rows; quotes fields and neutralizes formula prefixes | Server-side export authorization and large-export handling |
-| Persistence | Browser local storage | PostgreSQL, transactions, backups, and multi-user concurrency |
+| Persistence | Backend API only (the browser `localStorage` demo store was removed 14 Dec 2026) | PostgreSQL, transactions, backups, and multi-user concurrency |
 | Testing | Unit and browser suites | Backend, security, recovery, load, and broader browser/device coverage |
 
 ### 3.2 Current storage semantics
+
+> **Removed 14 December 2026.** The admin portal no longer has a local demo store: `src/data.ts` and `src/api.ts` are deleted, and the old `smartwaste-demo-v1` key is cleared on sign-in. Every page reads the backend API or says "Not built yet". §3.2 and §3.3 are kept as a record of the original demo.
 
 The repository exposes:
 
@@ -1271,3 +1272,5 @@ Keep `admin-portal/README.md` focused on running the frontend and `admin-portal/
 | 1.8 | 14 December 2026 | Vehicle tracking (supervisor suggestion S-2): the collector's phone shares GPS while the route screen is open; readings are filtered (accuracy > 30 m, impossible jumps > 25 m/s, out-of-order, stale, future) and all are stored in `vehicle_positions` with the reason. Admins see live positions and the raw vs filtered track; residents see the nearest vehicle of their ward on a map with distance and a rough arrival time (straight line × 1.4 at 15 km/h until OSRM). Tracking is foreground-only, not the background service the earlier design assumed |
 | 1.9 | 14 December 2026 | The collector app's illustrative route drawing is replaced by a real OpenStreetMap street map with the stops, the route line and the vehicle's live position (no native map library, so it works in Expo Go and on the web). Stops still have demo coordinates; the line follows roads once OSRM routing (T8) exists |
 | 1.10 | 14 December 2026 | Testing is limited to one area: ward "Sundarichowk, Pepsicola" with zone P1, a 50 m circle around Aksharaa School; all other wards and zones are switched off. The admin portal's zone map and live-tracking track now draw on real OpenStreetMap tiles instead of a plain projection. Ports are fixed: API 4000, admin portal 5173, mobile web 8081 |
+| 1.11 | 14 December 2026 | The admin portal's maps move from OpenStreetMap tiles to the Google Maps JavaScript API (key kept out of the repository). The test zone grows from a 50 m to a 1 km circle around Aksharaa School. The mobile app still uses OpenStreetMap tiles. Road routing remains OSRM, as the proposal names |
+| 1.11 | 14 December 2026 | All demo data removed from the admin portal (sample reports, schedules, routes, users, settings, analytics, the sample chart and stat tiles, the illustrative Figma route map, and the `localStorage` repository). Overview links to the live pages; Collections, Analytics and route planning show "Not built yet" until their modules exist (§3.1, §3.2). |

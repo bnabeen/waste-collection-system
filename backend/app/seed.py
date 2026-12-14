@@ -1,6 +1,6 @@
 """Demo data (backend-foundation.md §12.6) for ONE test area: Sundarichowk, Pepsicola (Kathmandu-32).
 
-The test ward has a single collection zone: a circle of 50 m radius around Aksharaa School
+The test ward has a single collection zone: a circle of 1 km radius around Aksharaa School
 (OpenStreetMap, 27.697516 N, 85.3674499 E). Every other ward and zone in the organization is
 switched off (active = false, nothing is deleted), and staff and residents who belonged to a
 switched-off ward are moved to the test ward. Seeds one ADMIN, two COLLECTORS and one RESIDENT
@@ -24,7 +24,7 @@ ORG_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
 TEST_WARD = ("PEPSICOLA", "Sundarichowk, Pepsicola")
 TEST_ZONE = ("P1", "Sundarichowk test zone")
 CENTRE = (27.697516, 85.3674499)  # Aksharaa School, Pepsicola (OpenStreetMap)
-RADIUS_M = 50
+RADIUS_M = 1000
 RESIDENT_HOME = (27.697400, 85.367550)  # about 15 m south-east of the school, inside the circle
 PEOPLE = [
     {"display_name": "Operations admin", "email": "admin@safairoute.local", "phone": None, "role": "ADMIN", "area": None},
@@ -35,9 +35,9 @@ PEOPLE = [
 
 
 def circle(latitude: float, longitude: float, radius_m: float):
-    """A MultiPolygon circle (32 points) of radius_m metres, measured on the ground (geography)."""
+    """A MultiPolygon circle (64 points) of radius_m metres, measured on the ground (geography)."""
     centre = func.ST_SetSRID(func.ST_MakePoint(longitude, latitude), SRID)
-    ring = func.ST_Buffer(func.Geography(centre), radius_m, "quad_segs=8")
+    ring = func.ST_Buffer(func.Geography(centre), radius_m, "quad_segs=16")
     return func.ST_Multi(func.ST_SetSRID(func.Geometry(ring), SRID))
 
 
@@ -64,7 +64,8 @@ def main() -> None:
         if zone is None:
             zone = Zone(organization_id=ORG_ID, service_area_id=ward.id, code=TEST_ZONE[0], name=TEST_ZONE[1], boundary=circle(*CENTRE, RADIUS_M))
             db.add(zone)
-        zone.active = True
+        zone.active, zone.name, zone.service_area_id = True, TEST_ZONE[1], ward.id
+        zone.boundary = circle(*CENTRE, RADIUS_M)  # kept in step with RADIUS_M on every run
         db.flush()
 
         # Only the test area is used: switch every other ward and zone off (kept, not deleted).
