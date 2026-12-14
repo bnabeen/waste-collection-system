@@ -3,7 +3,7 @@ import { mockApi } from './mockApi';
 
 test.beforeEach(async ({ page }) => { await mockApi(page); });
 
-test('all seven pages render with local SVGs and no browser errors', async ({ page }) => {
+test('all seven pages render with local SVGs (plus map tiles) and no browser errors', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
   for (const name of ['Overview', 'Reports', 'Collections', 'Routes', 'Users', 'Analytics', 'Settings']) {
@@ -12,7 +12,7 @@ test('all seven pages render with local SVGs and no browser errors', async ({ pa
     await expect(page.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect.poll(() => page.locator('img').evaluateAll(imgs => imgs.every(i => i.complete && i.naturalWidth > 0))).toBe(true);
     await page.evaluate(() => document.fonts.ready);
-    const assets = await page.locator('img').evaluateAll(imgs => imgs.map(img => ({ src: new URL(img.src).pathname, width: img.getBoundingClientRect().width, height: img.getBoundingClientRect().height, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight })));
+    const assets = await page.locator('img:not(.street-map img)').evaluateAll(imgs => imgs.map(img => ({ src: new URL(img.src).pathname, width: img.getBoundingClientRect().width, height: img.getBoundingClientRect().height, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight })));
     for (const asset of assets) {
       expect(asset.src).toMatch(/^\/assets\/.+\.svg$/);
       expect(Math.abs(asset.width - asset.naturalWidth), asset.src).toBeLessThan(0.02);

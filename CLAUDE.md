@@ -28,8 +28,8 @@ Design documents at the root are the source of truth for planned behaviour, belo
 ### Current implementation status
 
 Real so far: the **auth/accounts slice** (sign-in, resident registration, staff invitations, user administration), **zones and collection locations** (PostGIS; the resident's zone is found from their GPS point at registration) and **citizen requests and reports** (GPS point with accuracy, capture time, photos, waste amount) with municipal verification and **priority scoring** (algorithm stage 2, `backend/app/modules/reports/priority.py`, the proposal's exact weights), and **vehicle GPS tracking** (`backend/app/modules/tracking/`: filtered readings from the collector's phone, live positions, raw vs filtered track, the resident's nearest vehicle).
-- The backend has the auth, users, service-area, zones, locations, reports and tracking modules (report photos are stored in `UPLOAD_DIR`, default `backend/uploads/`). Fleet, scheduling, routes, notifications and analytics are not built. Zone boundaries are demo rectangles (seed).
-- In the admin portal, sign-in, the invitation-accept page (`/invite/:token`), **Users**, **Reports** (`src/reports.tsx`: verify, reject, assign, close) the **collection zones** panel on Settings (`src/zones.tsx`) and the **live tracking** panel on Routes (`src/tracking.tsx`) call the API. The other pages (Overview, Collections, Routes, Analytics, the rest of Settings) run on demo data that `src/api.ts` keeps in `localStorage`.
+- The backend has the auth, users, service-area, zones, locations, reports and tracking modules (report photos are stored in `UPLOAD_DIR`, default `backend/uploads/`). Fleet, scheduling, routes, notifications and analytics are not built. The only active ward is the seeded test area (see "Test area").
+- In the admin portal, sign-in, the invitation-accept page (`/invite/:token`), **Users**, **Reports** (`src/reports.tsx`: verify, reject, assign, close) the **collection zones** panel on Settings (`src/zones.tsx`) and the **live tracking** panel on Routes (`src/tracking.tsx`) call the API. Both draw on a real OpenStreetMap street map (`src/streetMap.tsx`, tile maths in `src/geo.ts`). The other pages (Overview, Collections, Routes, Analytics, the rest of Settings) run on demo data that `src/api.ts` keeps in `localStorage`.
 - In the mobile app, sign-in, registration (with "Use my current location" via `expo-location`), sign-out the resident's reports (Report, My reports, details, Home's recent activity; `src/api/reports.ts`), the collector's location sharing across the Route tab (`src/hooks/useLocationSharing.ts`, `src/hooks/routeSharing.tsx`; the Route and Stop details maps use `LiveMap` with demo stop coordinates) and the resident's live vehicle map (`resident/schedule/vehicle.tsx`, `src/components/ui/LiveMap.tsx` with OpenStreetMap tiles) call the API. Schedules, notifications, routes and stops come from `src/mocks/data.ts` through `src/store/appStore.ts`.
 - Password reset is not implemented anywhere, because it needs SMS or email delivery.
 
@@ -42,7 +42,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 docker compose up -d --build                              # Postgres 16 + PostGIS on host port 5433 (not 5432)
 .venv\Scripts\python -m alembic upgrade head
-.venv\Scripts\python -m app.seed                          # Ward A/B/C, zones A1..C2, admin, collectors (Ward A, Ward B), resident (password = SEED_PASSWORD)
+.venv\Scripts\python -m app.seed                          # one test area (Sundarichowk, Pepsicola, 50 m zone P1), admin, two collectors, resident (password = SEED_PASSWORD)
 .venv\Scripts\python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 4000   # /health, Swagger UI at /docs
 .venv\Scripts\python -m pytest                            # against the smartwaste_test DB
 .venv\Scripts\python -m pytest tests/test_users.py        # one file
@@ -72,7 +72,19 @@ npx expo install <pkg>      # always use this instead of npm install for new pac
 ```
 `mobile/AGENTS.md` applies here. Expo changes between SDK releases, so check the versioned docs (`https://docs.expo.dev/versions/v58.0.0/`) instead of working from memory. Never create or edit `ios/` or `android/` by hand. Run lint and typecheck before you call a task done.
 
-`.claude/launch.json` defines launch configurations for all three apps: backend on 4000, admin portal on 5173 and mobile web on 8081.
+`.claude/launch.json` defines launch configurations for all three apps.
+
+### Ports (fixed; keep them)
+| App | Port | Talks to |
+| --- | --- | --- |
+| Backend API | 4000 | PostgreSQL on 5433 (Docker) |
+| Admin portal (Vite) | 5173 (`strictPort`, fails rather than moving) | API through the `/api` proxy (`admin-portal/src/http.ts`) |
+| Mobile web / Metro | 8081 | API on port 4000 of the same host (`mobile/src/api/config.ts`) |
+
+`CORS_ORIGIN` in `backend/.env` lists the portal and mobile-web origins on these ports. If you change a port, change it in all of these places.
+
+### Test area
+The seed (`app/seed.py`) sets up **one test area**: ward "Sundarichowk, Pepsicola" with zone P1, a circle of 50 m radius around Aksharaa School (27.697516, 85.3674499). It switches every other ward and zone off (nothing is deleted) and moves their staff and residents to the test ward. Registration and reports find a zone only inside that circle.
 
 ## Backend architecture
 
@@ -109,4 +121,4 @@ npx expo install <pkg>      # always use this instead of npm install for new pac
 ## Cross-cutting conventions
 
 - When you add a backend endpoint that a client uses, update the backend README's endpoint table, the client's typed wrapper (`admin-portal/src/http.ts` or `mobile/src/api/`), and for the portal also `admin-portal/tests/mockApi.ts` so the Playwright tests keep passing.
-- Seeded accounts: `admin@safairoute.local`, `collector@safairoute.local` (Ward A), `collector-b@safairoute.local` (Ward B), and `resident@safairoute.local` / `9800000001`. Their password is `SEED_PASSWORD` from `backend/.env`.
+- Seeded accounts: `admin@safairoute.local`, `collector@safairoute.local` and `collector-b@safairoute.local` (both in the test ward), and `resident@safairoute.local` / `9800000001` (home inside the test zone). Their password is `SEED_PASSWORD` from `backend/.env`.
