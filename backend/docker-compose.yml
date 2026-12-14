@@ -1,0 +1,26 @@
+# Local development database (backend-foundation.md §12.1).
+# Host port 5433 because a locally installed PostgreSQL already uses 5432.
+# Mailpit is added later with the notifications module.
+services:
+  db:
+    # PostgreSQL 16 with PostGIS (map and geometry functions), as in the proposal.
+    build:
+      context: ./docker
+      dockerfile: db.Dockerfile
+    image: safairoute-db:16-postgis
+    environment:
+      POSTGRES_USER: smartwaste
+      POSTGRES_PASSWORD: smartwaste_dev
+      POSTGRES_DB: smartwaste
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartwaste"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:

@@ -7,7 +7,9 @@
 **Document filename:** `sysem-design.md`, as requested  
 **Project:** Smart Waste Collection System
 
-> The implemented product is currently an admin frontend demo. The backend, database, resident application, collector application, authentication, notification delivery, live tracking, and route optimization described as proposed in this document do not exist in the current codebase. Proposed rules and architecture provide a concrete baseline for the next development stages; they are not evidence of deployed capabilities or approved municipal policies.
+> **Status update (14 December 2026):** the authentication and accounts part is now built: a FastAPI backend (`backend/`, Python, as in the proposal), real sign-in in the admin portal, and a mobile app (`mobile/`) with real sign-in and registration. Collection zones and locations are built on PostGIS, and a new resident's zone is found from their GPS location. Citizen reports (GPS, time, photos), municipal verification (verify, reject, assign, close), priority scoring (algorithm stage 2), driver GPS sharing with accuracy filtering (live vehicle position for admins and for residents of the ward), and **vehicles and collection routes** (algorithm stages 3–5: clustering, route optimization with Google OR-Tools, dynamic re-optimization; §14) are built. The driver's route screens in the mobile app, notifications, schedules and analytics are not. Everything else below is still proposed. See `PROGRESS.md` for the current module-by-module status. The approved project proposal is the primary source for scope and the algorithm; this document must not contradict it.
+>
+> *Original note (30 November 2026):* The implemented product is currently an admin frontend demo. The backend, database, resident application, collector application, authentication, notification delivery, live tracking, and route optimization described as proposed in this document do not exist in the current codebase. Proposed rules and architecture provide a concrete baseline for the next development stages; they are not evidence of deployed capabilities or approved municipal policies.
 
 ## Contents
 
@@ -48,10 +50,9 @@ The current implementation was inspected directly. The primary project reference
 
 | Reference | What it establishes |
 | --- | --- |
-| `admin-portal/src/App.tsx` | Implemented admin pages, navigation, forms, and demo interactions |
-| `admin-portal/src/components.tsx` | Reusable UI components, chart, map composition, CSV export, and dialog behavior |
-| `admin-portal/src/data.ts` | Existing TypeScript models, sample records, filters, and CSV serialization |
-| `admin-portal/src/api.ts` | Local storage repository and current persistence boundary |
+| `admin-portal/src/App.tsx` | Session gate, navigation, Overview links and "Not built yet" placeholders |
+| `admin-portal/src/components.tsx` | Reusable UI components, tables, CSV download, and dialog behavior |
+| `admin-portal/src/csv.ts` | CSV serialization (quoting, formula neutralization) |
 | `admin-portal/src/styles.css` | Colors, typography, dimensions, and responsive rules |
 | `admin-portal/package.json` and `package-lock.json` | Package scripts, requested dependency ranges, and resolved dependency versions |
 | `admin-portal/README.md` | Windows setup, implemented interactions, and demo assumptions |
@@ -127,18 +128,20 @@ The current application is a React + TypeScript + Vite single-page admin portal 
 | --- | --- | --- |
 | Admin navigation | Seven routes with active navigation states | Authentication and protected routes |
 | Overview | Sample metrics, bar chart, latest reports, attention links | Server-calculated totals and actionable queues |
-| Reports | Search, ward/status filters, selection, team assignment, resolution, CSV | Shared storage, authorization, history, evidence, and validation |
-| Collections | Date filters, create/edit schedule, team and status fields, CSV | Recurrence, task generation, conflict checks, and collector execution |
-| Routes | Route selection, assignment, stop counts, schematic map | Geographic routes, dated runs, actual stop progress, routing integration |
-| Optimize route | Saves a local `optimized` flag | A real planning algorithm and review workflow |
+| Reports | **Live (v1.6):** search, ward/status filters, verify with urgency, reject, collector assignment, close, history, photos, CSV | Evidence on closing, comments, reopening |
+| Collections | **Not built yet** (demo schedules removed 14 Dec 2026) | Recurrence, task generation, conflict checks, and collector execution |
+| Routes | **Live (v1.12):** waiting demand and clusters on Google Maps, generate an optimized route for a vehicle, review and publish, route map with stop progress and the vehicle, reorder, re-optimize, cancel, report problems, plan history; Vehicles panel; live vehicle tracking (v1.8) | Local OSRM server for road distances; driver screens in the mobile app |
+| Optimize route | **Live (v1.12):** OR-Tools model in the backend (§14.2) | Own heuristic as a comparison, if the supervisor asks |
 | Users | Add local staff record and edit role/status | Identity provisioning, invitations, authentication, scoped permissions |
-| Analytics | Fixed sample metrics/chart and filterable sample area rows | Metric definitions, aggregate queries, and time-zone handling |
-| Settings | Editable local service areas/categories and preferences | Persistent organizational configuration and enforced access controls |
+| Analytics | **Not built yet** (sample metrics and chart removed 14 Dec 2026) | Metric definitions, aggregate queries, and time-zone handling |
+| Settings | **Collection zones from the API** (zone map drawn from PostGIS boundaries, add zone, rename, redraw, (de)activate; overlap rejected by the server); the demo categories and preference toggles were removed 14 Dec 2026 | Street-map tiles (T10), real study-ward boundaries, persistent categories and preferences |
 | CSV | Downloads filtered local rows; quotes fields and neutralizes formula prefixes | Server-side export authorization and large-export handling |
-| Persistence | Browser local storage | PostgreSQL, transactions, backups, and multi-user concurrency |
+| Persistence | Backend API only (the browser `localStorage` demo store was removed 14 Dec 2026) | PostgreSQL, transactions, backups, and multi-user concurrency |
 | Testing | Unit and browser suites | Backend, security, recovery, load, and broader browser/device coverage |
 
 ### 3.2 Current storage semantics
+
+> **Removed 14 December 2026.** The admin portal no longer has a local demo store: `src/data.ts` and `src/api.ts` are deleted, and the old `smartwaste-demo-v1` key is cleared on sign-in. Every page reads the backend API or says "Not built yet". §3.2 and §3.3 are kept as a record of the original demo.
 
 The repository exposes:
 
@@ -250,7 +253,7 @@ The current “Role-based access” setting is a demo preference. The production
 - **FR-RTE-02:** Order stops and assign a compatible vehicle and collection team.
 - **FR-RTE-03:** Validate overlapping assignments and vehicle availability.
 - **FR-RTE-04:** Track task outcomes and run progress without requiring live GPS.
-- **FR-RTE-05:** Allow a reviewed route revision; optional optimization must produce a proposal before publishing changes.
+- **FR-RTE-05:** Allow a reviewed route revision; optional optimization must produce a proposal before publishing changes. *(As built: only the first plan is a proposal; re-optimized revisions are published at once, per the proposal's stage 5. See §14.2.)*
 
 ### 5.6 Analytics and exports
 
@@ -352,6 +355,8 @@ stateDiagram-v2
     Open --> Duplicate: link to primary report
     InProgress --> Open: unassign and return to review
 ```
+
+> **Built (v1.5):** the implementation follows the proposal's wording instead of this diagram: `SUBMITTED → VERIFIED → ASSIGNED → CLOSED`, with `REJECTED` from SUBMITTED or VERIFIED. Duplicate linking and reopening are not built.
 
 The current demo only supports Open, In progress, and Resolved. Rejected, Duplicate, and reopening are proposed additions. Store API states as stable codes such as `in_progress`; translate them into display labels.
 
@@ -562,8 +567,9 @@ The presence of an organization ID does not by itself make a system safe for mul
 | `sessions` | id, user_id, token_hash/reference, expires_at, revoked_at | Use when sessions are managed locally rather than wholly by an identity provider |
 | `service_areas` | id, organization_id, name, code, time_zone, boundary_reference, active | Unique area code per organization |
 | `waste_categories` | id, organization_id, code, name, handling_notes, active | Stable category codes; do not store all categories in one comma-separated field |
-| `collection_locations` | id, area_id, display_name, address, latitude, longitude, access_notes, active | A location belongs to an area; sensitive access notes have staff-only visibility |
-| `resident_locations` | user_id, location_id, relationship, verified_at, active | Many residents may share a location; ownership/verification policy required |
+| `zones` | id, organization_id, service_area_id, code, name, boundary (PostGIS MultiPolygon, SRID 4326), active, version | **Built (v1.3).** Collection zones inside a ward; active zones must not overlap; unique code per organization |
+| `collection_locations` | id, service_area_id, zone_id, resident_id, label, address, location (PostGIS Point, SRID 4326), active, version | **Built (v1.3).** Zone found from the point; re-assigned when zones are redrawn; one active home location per resident. `access_notes` not added yet |
+| `resident_locations` | user_id, location_id, relationship, verified_at, active | Deferred: for now `collection_locations.resident_id` links a resident to one home location. Add this table if residents must share a location |
 | `service_calendar_exceptions` | id, area_id, service_date, category_id, rule, reason | Handles holidays and exceptional service adjustments |
 
 ### 11.4 Workforce, fleet, and route entities
@@ -811,7 +817,7 @@ Completing the wrong task or reporting the wrong outcome requires a correction c
 
 ### 14.1 Current map
 
-The map in the Routes page consists of five original SVG layers and two HTML ward labels. It is a schematic and does not represent a geospatial route, road network, or live vehicle position. Selecting a route changes displayed assignment/counts while retaining the same schematic.
+*(Updated 14 December 2026.)* The Routes page draws on Google Maps: waiting requests coloured by priority, households, clusters, depots, open road blockages, the planned path, numbered stops coloured by status, and the vehicle's latest position. The schematic SVG map was removed.
 
 ### 14.2 Proposed route planning baseline
 
@@ -820,6 +826,14 @@ Start with manually reviewable ordered stops and reusable templates. Keep a list
 Optional optimization can later use a travel-time matrix and a constrained vehicle-routing model. Inputs include depot/start/end, stops, service times, time windows, vehicle capacities/capabilities, team working windows, and operational restrictions.
 
 Optimization output must include a proposed stop order, estimated travel/service duration, unscheduled tasks, violated or relaxed constraints, assumptions, and a run revision reference. An administrator reviews and publishes the proposal. “Optimization completed” must not mean every task was feasibly scheduled.
+
+**As built (14 December 2026), following proposal §5.3.3** (details in `backend/README.md`, "Route planning"):
+
+- *Stage 3:* verified requests (and optionally the ward's households) are grouped by a priority-seeded radius rule (75 m default); a group's demand is the sum of its members and its priority the highest.
+- *Stage 4:* Google OR-Tools orders the groups from the vehicle's fresh GPS position (≤ 30 min old) or its depot, within the vehicle's capacity and the shift, with a priority-weighted cost on arrival times and a drop penalty per group. Distances come from OSRM when `OSRM_URL` is set, otherwise from an estimate (straight line × 1.4 at 15 km/h). Groups that do not fit are listed with the reason.
+- *Stage 5:* a new high-priority request (score ≥ 50), a road blockage, a vehicle breakdown (handover to the nearest available vehicle), a delay (reported, or GPS shows the next stop more than 15 minutes late) or 90 % load (unload at the depot first) re-plans the pending stops; done stops stay fixed. Each re-plan is a stored revision with its reason.
+- **Conflict with FR-RTE-05, resolved in favour of the proposal:** the first plan is a proposal that staff publish, but re-optimized revisions go to the driver straight away, because the proposal's stage 5 provides "the revised route" to the driver. Staff can see each revision and reorder or cancel.
+- The data model is simpler than §11.4: `vehicles`, `routes` (one dated run per vehicle, no templates or teams), `route_revisions`, `route_stops`, `route_stop_items` (the reports and households a stop collects), `route_incidents`.
 
 ### 14.3 Assignment rules
 
@@ -1256,3 +1270,16 @@ Keep `admin-portal/README.md` focused on running the frontend and `admin-portal/
 | Version | Date | Change |
 | --- | --- | --- |
 | 1.0 | 30 November 2026 | Created detailed system design grounded in the existing admin frontend, with explicitly labeled proposed backend and complete-product design |
+| 1.1 | 14 December 2026 | Status note updated for the built auth backend, admin sign-in and mobile app; module progress moved to `PROGRESS.md`; supervisor visits in `SUPERVISOR-LOG.md`; task plan and mid-defence scope in `PROGRESS.md` §5. Note: the route algorithm follows proposal §5.3.3 (priority scoring, demand aggregation, route optimization, dynamic re-optimization), which takes precedence over the "optional optimization" wording in §14.2 |
+| 1.2 | 14 December 2026 | Backend moved from Node/Express/Prisma to Python/FastAPI/SQLAlchemy/Alembic to match the proposal's software requirements. API contract (§12), error envelope (§12.5) and database tables unchanged |
+| 1.3 | 14 December 2026 | PostGIS added (proposal: PostgreSQL/PostGIS). New `zones` table (collection zones as polygons inside a ward; active zones may not overlap). §11.3 `collection_locations` built with a PostGIS point and an automatic zone; a resident's home location replaces the separate `resident_locations` table for now (one active home per resident). `service_areas.boundary_reference` is a PostGIS outline computed from the ward's zones. Registration takes a GPS point and finds the zone (proposal §5.3.1 step 1). New endpoints in `backend/README.md` |
+| 1.4 | 14 December 2026 | Admin portal Settings page manages collection zones on the live API (`GET/POST/PATCH /zones`, `GET /collection-locations`). The zone map is an SVG drawn from the real coordinates; street tiles arrive with the map task (T10). Boundaries are entered as "latitude, longitude" corners or pasted GeoJSON |
+| 1.5 | 14 December 2026 | Citizen requests and reports built (§11.6 `reports`, `report_events`; photos in `report_photos` instead of a general `attachments` table). **Report states follow the proposal** ("verify, assign, monitor, and close"): SUBMITTED → VERIFIED → ASSIGNED → CLOSED, plus REJECTED; this replaces the §7.2 diagram. Location is the phone's GPS point with its accuracy, or the registered home as fallback; the zone is found from the point. Photo upload is two steps (`POST /report-photos`, then `photoIds`), stored privately on the API server (§15.2's upload-permission flow deferred until object storage exists). Endpoints in `backend/README.md` |
+| 1.6 | 14 December 2026 | Municipal verification built (§5.4 Reports): verify (urgency 1–5), reject with a reason, assign to an active collector of the ward, close with a resolution; each step adds a citizen-visible history entry and an optional staff-only note; optimistic locking on every action. The admin portal Reports page now uses the API. Comments, evidence on closing and reopening are not built |
+| 1.7 | 14 December 2026 | Priority scoring (proposal §5.3.3 stage 2) built: `0.30·Urgency + 0.25·WaitingTime + 0.20·WasteAmount + 0.15·SanitationRisk + 0.10·MissedHistory`, each factor normalized to 0–1 by the team's rules (PROGRESS.md), score out of 100, computed on read for VERIFIED and ASSIGNED reports. Reports page sorts by priority and shows the breakdown; `GET /reports?sort=priority` is the input to route planning |
+| 1.8 | 14 December 2026 | Vehicle tracking (supervisor suggestion S-2): the collector's phone shares GPS while the route screen is open; readings are filtered (accuracy > 30 m, impossible jumps > 25 m/s, out-of-order, stale, future) and all are stored in `vehicle_positions` with the reason. Admins see live positions and the raw vs filtered track; residents see the nearest vehicle of their ward on a map with distance and a rough arrival time (straight line × 1.4 at 15 km/h until OSRM). Tracking is foreground-only, not the background service the earlier design assumed |
+| 1.9 | 14 December 2026 | The collector app's illustrative route drawing is replaced by a real OpenStreetMap street map with the stops, the route line and the vehicle's live position (no native map library, so it works in Expo Go and on the web). Stops still have demo coordinates; the line follows roads once OSRM routing (T8) exists |
+| 1.10 | 14 December 2026 | Testing is limited to one area: ward "Sundarichowk, Pepsicola" with zone P1, a 50 m circle around Aksharaa School; all other wards and zones are switched off. The admin portal's zone map and live-tracking track now draw on real OpenStreetMap tiles instead of a plain projection. Ports are fixed: API 4000, admin portal 5173, mobile web 8081 |
+| 1.11 | 14 December 2026 | The admin portal's maps move from OpenStreetMap tiles to the Google Maps JavaScript API (key kept out of the repository). The test zone grows from a 50 m to a 1 km circle around Aksharaa School. The mobile app still uses OpenStreetMap tiles. Road routing remains OSRM, as the proposal names |
+| 1.12 | 14 December 2026 | Vehicles and collection routes built (algorithm stages 3–5, §14.2): clustering, OR-Tools optimization, OSRM or estimated distances, publishing to the driver, driver stop actions, incidents and dynamic re-optimization; admin Routes page on Google Maps. FR-RTE-05 is overridden by the proposal for re-optimized revisions. §3.1, §5.5, §14.1, §14.2 updated |
+| 1.11 | 14 December 2026 | All demo data removed from the admin portal (sample reports, schedules, routes, users, settings, analytics, the sample chart and stat tiles, the illustrative Figma route map, and the `localStorage` repository). Overview links to the live pages; Collections, Analytics and route planning show "Not built yet" until their modules exist (§3.1, §3.2). |

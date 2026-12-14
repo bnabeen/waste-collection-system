@@ -1,0 +1,100 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Card, DataTable, type Column } from './components';
+import { errorText, trackingApi, type LiveVehicle, type RejectReason, type TrackPoint } from './http';
+import { GoogleMap, type MapShape } from './googleMap';
+
+const POLL_MS = 5_000;
+export const REASON_LABEL: Record<RejectReason, string> = {
+  POOR_ACCURACY: 'Poor accuracy (> 30 m)', IMPOSSIBLE_JUMP: 'Impossible jump (> 90 km/h)', OUT_OF_ORDER: 'Out of order or repeated',
+  STALE: 'Older than 1 hour', FUTURE_TIME: 'Time in the future',
+};
+
+const toLngLat = (p: TrackPoint) => [p.longitude, p.latitude];
+/** Straight-line distance in metres (haversine). */
+function metresBetween(a: TrackPoint, b: TrackPoint) {
+  const rad = Math.PI / 180, dLat = (b.latitude - a.latitude) * rad, dLng = (b.longitude - a.longitude) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
+}
+
+type Row = { id: string; collector: string; updated: string; accuracy: string; speed: string; position: string };
+const columns: Column<Row>[] = [
+  { label: 'Collector', key: 'collector', width: 200 }, { label: 'Last fix', key: 'updated', width: 130 }, { label: 'GPS accuracy', key: 'accuracy', width: 130 },
+  { label: 'Speed', key: 'speed', width: 110 }, { label: 'Position', key: 'position', width: 200 },
+];
+const ago = (iso: string) => { const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000)); return s < 60 ? `${s} s ago` : `${Math.round(s / 60)} min ago`; };
+
+/**
+ * Live vehicle positions and the raw-vs-filtered GPS track of one collector (supervisor suggestion
+ * S-2, task T12 / V5). Positions are drawn from real coordinates; street tiles come with the map work (T10).
+ */
+export function TrackingPanel() {
+  const [live, setLive] = useState<LiveVehicle[] | null>(null);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState('');
+  const [track, setTrack] = useState<TrackPoint[]>([]);
+  const [showRaw, setShowRaw] = useState(true);
+  const [hours, setHours] = useState(1);
+
+  const load = useCallback(async () => {
+    try { setLive(await trackingApi.live()); setError(''); } catch (e) { setError(errorText(e)); }
+  }, []);
+  useEffect(() => { load(); const t = setInterval(load, POLL_MS); return () => clearInterval(t); }, [load]);
+
+  const current = live?.find(v => v.collector.id === selected) ?? live?.[0];
+  const collectorId = current?.collector.id;
+  const lastFix = current?.position.recordedAt;
+  useEffect(() => {
+    if (!collectorId) return;
+    let cancelled = false;
+    trackingApi.track(collectorId, hours).then(r => { if (!cancelled) setTrack(r.points); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [collectorId, lastFix, hours]);
+
+  const rows = useMemo<Row[]>(() => (live ?? []).map(v => ({
+    id: v.collector.id, collector: v.collector.displayName, updated: ago(v.position.recordedAt), accuracy: `±${Math.round(v.position.accuracyM)} m`,
+    speed: v.position.speedMps == null ? '—' : `${Math.round(v.position.speedMps * 3.6)} km/h`, position: `${v.position.latitude.toFixed(5)}, ${v.position.longitude.toFixed(5)}`,
+  })), [live]);
+
+  const accepted = useMemo(() => track.filter(p => p.accepted), [track]);
+  const dropped = useMemo(() => track.filter(p => !p.accepted), [track]);
+  const byReason = dropped.reduce<Partial<Record<RejectReason, number>>>((acc, p) => ({ ...acc, [p.rejectReason!]: (acc[p.rejectReason!] ?? 0) + 1 }), {});
+  // The map follows what is drawn: with raw readings hidden, a far-away dropped jump doesn't zoom it out.
+  const fit = useMemo(() => (showRaw ? track : accepted).map(toLngLat), [showRaw, track, accepted]);
+  const last = accepted.at(-1);
+  const shapes = useMemo<MapShape[]>(() => {
+    const out: MapShape[] = [];
+    if (showRaw) out.push({ kind: 'line', id: 'raw', path: track.map(toLngLat), color: '#50675c', weight: 2, dashed: true });
+    out.push({ kind: 'line', id: 'kept', path: accepted.map(toLngLat), color: '#176b47', weight: 5 });
+    if (showRaw) {
+      // Name the reason next to a dropped reading only if no other named one is within 25 m, so labels never stack.
+      const named: TrackPoint[] = [];
+      dropped.forEach((p, i) => {
+        const free = named.every(n => metresBetween(n, p) > 25);
+        if (free) named.push(p);
+        out.push({ kind: 'dot', id: `drop-${i}`, at: toLngLat(p), color: '#a3271b', size: 12, label: free ? REASON_LABEL[p.rejectReason!].split(' (')[0] : undefined, labelColor: '#a3271b', title: `${REASON_LABEL[p.rejectReason!]} · ±${Math.round(p.accuracyM)} m` });
+      });
+    }
+    if (last) {
+      out.push({ kind: 'circle', id: 'accuracy', center: toLngLat(last), radiusM: last.accuracyM, color: '#e6a23c', fillOpacity: 0.2 });
+      out.push({ kind: 'dot', id: 'now', at: toLngLat(last), color: '#e6a23c', size: 18, title: `Latest position · ±${Math.round(last.accuracyM)} m` });
+    }
+    return out;
+  }, [track, accepted, dropped, showRaw, last]);
+
+  return <Card className="tracking-panel">
+    <div className="panel-head"><h2>Live vehicle tracking</h2><Button onClick={load}>Refresh</Button></div>
+    <p>Collectors share their location from the mobile app while the route screen is open. Readings are filtered on the phone and the server (S-2).</p>
+    {error && <p role="alert">{error}</p>}
+    {live && !live.length && <p className="muted">No vehicle has shared its location in the last 10 minutes.</p>}
+    {live && live.length > 0 && <DataTable label="Vehicles sharing location" columns={columns} rows={rows} selected={current?.collector.id} onSelect={r => setSelected(r.id)} rowLabel={r => r.collector} />}
+    {current && track.length > 0 && <>
+      <div className="panel-head"><h3>GPS track · {current.collector.displayName}</h3>
+        <span className="panel-head"><select aria-label="Track period" value={hours} onChange={e => setHours(Number(e.target.value))}><option value={1}>Last hour</option><option value={3}>Last 3 hours</option><option value={12}>Last 12 hours</option></select>
+        <label className="toggle"><input type="checkbox" checked={showRaw} onChange={e => setShowRaw(e.target.checked)} /> Show raw readings</label></span></div>
+      <p>{track.length} readings · <strong>{accepted.length} kept</strong> · {dropped.length} dropped{dropped.length ? `: ${Object.entries(byReason).map(([r, n]) => `${REASON_LABEL[r as RejectReason]} ${n}`).join(', ')}` : ''}</p>
+      <GoogleMap className="track-map" fit={fit} shapes={shapes} height={420} label={`GPS track of ${current.collector.displayName}: ${accepted.length} readings kept, ${dropped.length} dropped${showRaw ? '; raw readings shown' : '; filtered track only'}.`} />
+      <p className="track-legend"><span className="kept" /> Filtered track (used for live position) {showRaw && <><span className="raw" /> Raw readings <span className="dropped" /> Dropped reading</>}</p>
+    </>}
+  </Card>;
+}
