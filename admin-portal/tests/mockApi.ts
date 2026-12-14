@@ -63,6 +63,35 @@ export async function mockApi(page: Page) {
   walk.splice(3, 0, { ...walk[2], latitude: 27.6922, recordedAt: fixAgo(32), accepted: false, rejectReason: 'IMPOSSIBLE_JUMP' });
   walk.splice(5, 0, { ...walk[4], accuracyM: 55, recordedAt: fixAgo(22), accepted: false, rejectReason: 'POOR_ACCURACY' });
   const sharer = { id: users.find(u => u.primaryRole === 'COLLECTOR')?.id ?? 'c0000000-0000-4000-8000-000000000001', displayName: 'Team 02 collector' };
+  // Fleet and collection routes (backend/app/modules/fleet, routing): one vehicle in Ward A, demand of two points.
+  const collector = users[1];
+  type V = { id: string; registrationNumber: string; label: string; capacityKg: number; status: string; onRoute: { id: string; reference: string; status: string } | null; serviceArea: (typeof areas)[number]; driver: { id: string; displayName: string; phone: string | null } | null; depot: { latitude: number; longitude: number } | null; version: number; createdAt: string };
+  const vehicles: V[] = [{ id: 'f0000000-0000-4000-8000-000000000001', registrationNumber: 'BA 1 KHA 1234', label: 'Tipper 1', capacityKg: 1500, status: 'AVAILABLE', onRoute: null, serviceArea: areas[0], driver: { id: collector.id, displayName: collector.displayName, phone: collector.phone }, depot: { latitude: 27.673, longitude: 85.333 }, version: 1, createdAt: '2026-12-14T03:00:00Z' }];
+  const demands = [
+    { key: 'report:r9', label: 'R-0009 Overflowing bin', latitude: 27.6745, longitude: 85.3345, demandKg: 25, priority: 62.5 },
+    { key: 'location:l1', label: 'Home of Resident 01', latitude: 27.675, longitude: 85.334, demandKg: 5, priority: 0 },
+  ];
+  const routes: Record<string, unknown>[] = [];
+  const LIVE_STATUSES = ['PUBLISHED', 'IN_PROGRESS'];
+  const routeStop = (d: (typeof demands)[number], n: number, revision: number) => ({
+    id: `s${revision}-${n}`, sequence: n + 1, kind: 'COLLECT', label: d.label, status: 'PENDING', revision, location: { latitude: d.latitude, longitude: d.longitude },
+    demandKg: d.demandKg, priority: d.priority, serviceS: 105, legDistanceM: 300, legDurationS: 72, plannedArrival: new Date(Date.now() + (n + 1) * 300_000).toISOString(),
+    arrivedAt: null, completedAt: null, collectedKg: null, note: null,
+    items: [d.key.startsWith('report') ? { kind: 'REPORT', demandKg: d.demandKg, priority: d.priority, report: { id: 'e9', reference: 'R-0009', category: 'OVERFLOWING_BIN', description: 'Bin overflowing.', wasteAmount: 'MEDIUM', status: 'VERIFIED', reporterPhone: null } }
+      : { kind: 'HOUSEHOLD', demandKg: d.demandKg, priority: d.priority, household: { id: 'l1', label: d.label } }],
+  });
+  const revisionOf = (n: number, reason: string, reasonLabel: string, notes: string[] = []) => ({
+    revision: n, reason, reasonLabel, createdAt: new Date().toISOString(), start: { latitude: 27.673, longitude: 85.333, source: 'DEPOT' }, distanceM: 600, durationS: 400,
+    loadKg: 30, distanceSource: 'ESTIMATE', unassigned: [], notes, incidentId: null,
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const summary = (r: any) => { const { stops, path: _p, revisions: _r, incidents: _i, settings: _s, vehiclePosition: _v, ...rest } = r; return { ...rest, progress: { total: stops.length, completed: stops.filter((s: { status: string }) => s.status === 'COMPLETED').length, skipped: 0, pending: stops.filter((s: { status: string }) => s.status === 'PENDING').length } }; };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const syncVehicle = (r: any) => { const v = vehicles.find(x => x.id === r.vehicle.id)!; v.onRoute = LIVE_STATUSES.includes(r.status) ? { id: r.id, reference: r.reference, status: r.status } : null; };
+  const busy = new Set<string>();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const full = (r: any) => ({ ...r, progress: summary(r).progress });
+
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
   // Google Maps is never loaded in tests (no internet, no key use): the map shows its fallback message.
@@ -121,6 +150,74 @@ export async function mockApi(page: Page) {
       target.version += 1;
       target.history.push({ type: ra[2].toUpperCase(), status: step.to, message: step.message(body), internalNote: null, at: '2026-12-14T05:00:00Z' });
       return json(route, { report: { ...target, priority: scoreOf(target) } });
+    }
+    if (path === '/vehicles' && req.method() === 'GET') return json(route, { items: vehicles });
+    if (path === '/vehicles/drivers') return json(route, { items: [{ id: collector.id, displayName: collector.displayName, phone: collector.phone, vehicle: { id: vehicles[0].id, registrationNumber: vehicles[0].registrationNumber } }] });
+    if (path === '/vehicles' && req.method() === 'POST') {
+      if (vehicles.some(v => v.registrationNumber === body.registrationNumber.toUpperCase())) return json(route, { error: { code: 'VALIDATION_FAILED', message: 'Some fields are invalid.', details: [{ field: 'registrationNumber', message: 'Another vehicle already has this registration number.' }] } }, 422);
+      const created: V = { id: `f0000000-0000-4000-8000-00000000000${vehicles.length + 1}`, registrationNumber: body.registrationNumber.toUpperCase(), label: body.label, capacityKg: body.capacityKg, status: body.status, onRoute: null, serviceArea: areas.find(a => a.id === body.serviceAreaId)!, driver: null, depot: body.depot, version: 1, createdAt: '2026-12-14T05:00:00Z' };
+      vehicles.push(created);
+      return json(route, { vehicle: created }, 201);
+    }
+    const vp = /^\/vehicles\/([^/]+)$/.exec(path);
+    if (vp && req.method() === 'PATCH') {
+      const v = vehicles.find(x => x.id === vp[1])!;
+      if (body.expectedVersion !== v.version) return json(route, { error: { code: 'VERSION_CONFLICT', message: 'Changed by someone else.' } }, 409);
+      Object.assign(v, { label: body.label ?? v.label, capacityKg: body.capacityKg ?? v.capacityKg, status: body.status ?? v.status, depot: body.depot === undefined ? v.depot : body.depot, version: v.version + 1 });
+      if (body.driverId === null) v.driver = null;
+      return json(route, { vehicle: v });
+    }
+    if (path === '/routes' && req.method() === 'GET') {
+      const status = url.searchParams.get('status');
+      return json(route, { items: routes.filter(r => !status || (status === 'LIVE' ? LIVE_STATUSES.includes(r.status as string) : r.status === status)).map(summary) });
+    }
+    if (path === '/routes/demand') {
+      const free = demands.filter(d => !busy.has(d.key) && (url.searchParams.get('includeHouseholds') === 'true' || d.key.startsWith('report')));
+      return json(route, { demands: url.searchParams.get('serviceAreaId') === areas[0].id ? free : [], clusters: url.searchParams.get('serviceAreaId') === areas[0].id && free.length ? [{ label: free.length > 1 ? `${free[0].label} + ${free.length - 1} nearby` : free[0].label, latitude: free[0].latitude, longitude: free[0].longitude, demandKg: free.reduce((t, d) => t + d.demandKg, 0), priority: free[0].priority, radiusM: 60, items: free.map(d => d.key) }] : [], blockages: [] });
+    }
+    if (path === '/routes/plan') {
+      const v = vehicles.find(x => x.id === body.vehicleId)!;
+      const free = demands.filter(d => !busy.has(d.key) && (body.includeHouseholds || d.key.startsWith('report')));
+      if (!free.length) return json(route, { error: { code: 'NO_DEMAND', message: 'Nothing is waiting to be collected in this ward.' } }, 409);
+      const n = routes.length + 1;
+      const created = {
+        id: `90000000-0000-4000-8000-00000000000${n}`, reference: `RT-000${n}`, status: 'PROPOSED', revision: 1, serviceArea: v.serviceArea,
+        vehicle: { id: v.id, registrationNumber: v.registrationNumber, label: v.label, capacityKg: v.capacityKg }, driver: { id: v.driver!.id, displayName: v.driver!.displayName },
+        shiftStart: new Date().toISOString(), shiftEnd: body.shiftEnd, plannedDistanceM: 600, distanceSource: 'ESTIMATE', unassignedCount: 0,
+        createdAt: new Date().toISOString(), publishedAt: null, startedAt: null, completedAt: null, version: 1,
+        settings: { clusterRadiusM: body.clusterRadiusM, includeHouseholds: body.includeHouseholds }, stops: free.map((d, i) => routeStop(d, i, 1)),
+        path: [[27.673, 85.333], [27.6745, 85.3345], [27.675, 85.334]], revisions: [revisionOf(1, 'INITIAL', 'First plan')], incidents: [] as unknown[], vehiclePosition: null,
+      };
+      routes.unshift(created);
+      return json(route, { route: full(created) }, 201);
+    }
+    const rg = /^\/routes\/([^/]+)(?:\/(publish|cancel|reoptimize|order|incidents))?$/.exec(path);
+    if (rg) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const r = routes.find(x => x.id === rg[1]) as any;
+      if (!rg[2]) return json(route, { route: full(r) });
+      if (rg[2] !== 'incidents' && body.expectedVersion !== r.version) return json(route, { error: { code: 'VERSION_CONFLICT', message: 'This route was changed by someone else. Reload and try again.' } }, 409);
+      const revise = (reason: string, label: string, notes: string[] = []) => { r.revision += 1; r.revisions.push(revisionOf(r.revision, reason, label, notes)); };
+      if (rg[2] === 'publish') { r.status = 'PUBLISHED'; r.publishedAt = new Date().toISOString(); r.stops.forEach((s: { items: { kind: string }[]; label: string }) => busy.add(demands.find(d => d.label === s.label)!.key)); }
+      if (rg[2] === 'cancel') { r.status = 'CANCELLED'; busy.clear(); }
+      if (rg[2] === 'reoptimize') revise('MANUAL_REOPTIMIZE', 'Re-optimized by staff');
+      if (rg[2] === 'order') { r.stops = body.stopIds.map((id: string, i: number) => ({ ...r.stops.find((s: { id: string }) => s.id === id), sequence: i + 1 })); revise('MANUAL_EDIT', 'Edited by staff'); }
+      r.version += 1;
+      syncVehicle(r);
+      if (rg[2] === 'incidents') {
+        const incident = { id: `i${r.incidents.length + 1}`, kind: body.kind, status: body.kind === 'ROAD_BLOCKAGE' ? 'OPEN' : 'RESOLVED', note: body.note ?? null, outcome: `Revision ${r.revision + 1}: 1 stop(s) re-planned.`, location: body.location ?? null, radiusM: body.radiusM ?? null, delayMinutes: body.delayMinutes ?? null, loadPercent: body.loadPercent ?? null, routeId: r.id, reportedBy: { id: users[0].id, displayName: users[0].displayName }, createdAt: new Date().toISOString(), resolvedAt: null };
+        r.incidents.unshift(incident);
+        revise(body.kind === 'DELAY' ? 'DELAY' : body.kind, body.kind === 'DELAY' ? 'Significant delay' : 'Road blockage', body.kind === 'DELAY' ? [`Planned from ${body.delayMinutes} minutes from now because of the reported delay.`] : []);
+        return json(route, { incident, route: full(r) }, 201);
+      }
+      return json(route, { route: full(r) });
+    }
+    const ri = /^\/route-incidents\/([^/]+)\/resolve$/.exec(path);
+    if (ri) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const incident = routes.flatMap((r: any) => r.incidents).find((i: { id: string }) => i.id === ri[1]) as any;
+      incident.status = 'RESOLVED';
+      return json(route, { incident });
     }
     if (path === '/tracking/live') { const { accepted: _a, rejectReason: _r, ...position } = walk.at(-1)!; return json(route, { items: [{ collector: sharer, tripId: null, position }] }); }
     if (path === `/tracking/collectors/${sharer.id}/positions`) return json(route, { collector: sharer, points: walk });

@@ -165,6 +165,8 @@ export type ApiReport = {
   /** Algorithm stage 2 (staff only): set for VERIFIED and ASSIGNED reports, otherwise null. */
   priority?: PriorityScore | null;
   history?: { type: string; status: ReportStatus; message: string | null; internalNote?: string | null; at: string }[];
+  /** Staff only: the live collection route the report is on. */
+  route?: { id: string; reference: string; status: string } | null;
 };
 
 type Versioned = { expectedVersion: number; internalNote?: string };
@@ -173,7 +175,9 @@ const reportAction = (id: string, action: string, body: object) => api<{ report:
 export const reportsApi = {
   list: () => api<{ items: ApiReport[] }>('/reports?limit=500').then(r => r.items),
   get: (id: string) => api<{ report: ApiReport }>(`/reports/${id}`).then(r => r.report),
-  verify: (id: string, body: Versioned & { urgency: number }) => reportAction(id, 'verify', body),
+  /** Verifying may put a high-priority request straight onto a live route (`routeUpdate`). */
+  verify: (id: string, body: Versioned & { urgency: number }) =>
+    api<{ report: ApiReport; routeUpdate: { route: { id: string; reference: string }; summary: string } | null }>(`/reports/${id}/verify`, { method: 'POST', body }),
   reject: (id: string, body: Versioned & { reason: string }) => reportAction(id, 'reject', body),
   assign: (id: string, body: Versioned & { collectorId: string }) => reportAction(id, 'assign', body),
   close: (id: string, body: Versioned & { resolution: string }) => reportAction(id, 'close', body),
@@ -189,4 +193,94 @@ export type TrackPoint = TrackPosition & { accepted: boolean; rejectReason: Reje
 export const trackingApi = {
   live: () => api<{ items: LiveVehicle[] }>('/tracking/live').then(r => r.items),
   track: (collectorId: string, hours = 12) => api<{ collector: { id: string; displayName: string }; points: TrackPoint[] }>(`/tracking/collectors/${collectorId}/positions?hours=${hours}`),
+};
+
+// ───────── Vehicles (mirrors backend/app/modules/fleet/service.py `_dto`) ─────────
+
+export type LatLng = { latitude: number; longitude: number };
+export type VehicleStatus = 'AVAILABLE' | 'MAINTENANCE' | 'OUT_OF_SERVICE';
+export type ApiVehicle = {
+  id: string;
+  registrationNumber: string;
+  label: string;
+  capacityKg: number;
+  status: VehicleStatus;
+  onRoute: { id: string; reference: string; status: RouteStatus } | null;
+  serviceArea: AreaRef;
+  driver: { id: string; displayName: string; phone: string | null } | null;
+  depot: LatLng | null;
+  version: number;
+  createdAt: string;
+};
+export type DriverOption = { id: string; displayName: string; phone: string | null; vehicle: { id: string; registrationNumber: string } | null };
+export type VehicleBody = {
+  registrationNumber: string; label: string; capacityKg: number; serviceAreaId: string; driverId: string | null; depot: LatLng | null; status: VehicleStatus;
+};
+
+export const fleetApi = {
+  list: () => api<{ items: ApiVehicle[] }>('/vehicles').then(r => r.items),
+  drivers: (serviceAreaId: string) => api<{ items: DriverOption[] }>(`/vehicles/drivers?serviceAreaId=${serviceAreaId}`).then(r => r.items),
+  create: (body: VehicleBody) => api<{ vehicle: ApiVehicle }>('/vehicles', { method: 'POST', body }).then(r => r.vehicle),
+  update: (id: string, body: Partial<VehicleBody> & { expectedVersion: number }) => api<{ vehicle: ApiVehicle }>(`/vehicles/${id}`, { method: 'PATCH', body }).then(r => r.vehicle),
+};
+
+// ───────── Collection routes (mirrors backend/app/modules/routing/service.py `get_route`) ─────────
+
+export type RouteStatus = 'PROPOSED' | 'PUBLISHED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+export type StopStatus = 'PENDING' | 'ARRIVED' | 'COMPLETED' | 'SKIPPED';
+export type RevisionReason = 'INITIAL' | 'NEW_HIGH_PRIORITY_REQUEST' | 'ROAD_BLOCKAGE' | 'VEHICLE_BREAKDOWN' | 'DELAY' | 'CAPACITY_THRESHOLD' | 'MANUAL_EDIT' | 'MANUAL_REOPTIMIZE';
+export type IncidentKind = 'NEW_HIGH_PRIORITY_REQUEST' | 'ROAD_BLOCKAGE' | 'VEHICLE_BREAKDOWN' | 'DELAY' | 'CAPACITY_THRESHOLD' | 'OTHER';
+export type StopItem =
+  | { kind: 'REPORT'; demandKg: number; priority: number; report: { id: string; reference: string; category: string; description: string; wasteAmount: string; status: ReportStatus; reporterPhone?: string | null } | null }
+  | { kind: 'HOUSEHOLD'; demandKg: number; priority: number; household: { id: string; label: string } };
+export type ApiStop = {
+  id: string; sequence: number; kind: 'COLLECT' | 'UNLOAD'; label: string; status: StopStatus; revision: number; location: LatLng;
+  demandKg: number; priority: number; serviceS: number; legDistanceM: number; legDurationS: number; plannedArrival: string;
+  arrivedAt: string | null; completedAt: string | null; collectedKg: number | null; note: string | null; items: StopItem[];
+};
+export type Unassigned = { label: string; demandKg: number; priority: number; reason: string; items: string[]; location: LatLng };
+export type ApiRevision = {
+  revision: number; reason: RevisionReason; reasonLabel: string; createdAt: string; start: LatLng & { source: string };
+  distanceM: number; durationS: number; loadKg: number; distanceSource: 'OSRM' | 'ESTIMATE'; unassigned: Unassigned[]; notes: string[];
+  incidentId: string | null;
+};
+export type ApiIncident = {
+  id: string; kind: IncidentKind; status: 'OPEN' | 'RESOLVED'; note: string | null; outcome: string | null; location: LatLng | null;
+  radiusM: number | null; delayMinutes: number | null; loadPercent: number | null; routeId: string | null;
+  reportedBy: { id: string; displayName: string } | null; createdAt: string; resolvedAt: string | null;
+};
+export type RouteSummary = {
+  id: string; reference: string; status: RouteStatus; revision: number; serviceArea: AreaRef;
+  vehicle: { id: string; registrationNumber: string; label: string; capacityKg: number }; driver: { id: string; displayName: string };
+  shiftStart: string; shiftEnd: string; progress: { total: number; completed: number; skipped: number; pending: number };
+  plannedDistanceM: number; distanceSource: 'OSRM' | 'ESTIMATE' | null; unassignedCount: number;
+  createdAt: string; publishedAt: string | null; startedAt: string | null; completedAt: string | null; version: number;
+};
+export type ApiRoute = RouteSummary & {
+  settings: { clusterRadiusM?: number; includeHouseholds?: boolean; endedBy?: string; takenOverFrom?: string };
+  stops: ApiStop[]; path: [number, number][]; revisions: ApiRevision[]; incidents: ApiIncident[];
+  vehiclePosition: (LatLng & { recordedAt: string }) | null;
+};
+export type DemandPreview = {
+  demands: { key: string; label: string; latitude: number; longitude: number; demandKg: number; priority: number }[];
+  clusters: { label: string; latitude: number; longitude: number; demandKg: number; priority: number; radiusM: number; items: string[] }[];
+  blockages: { latitude: number; longitude: number; radiusM: number }[];
+};
+export type PlanBody = { serviceAreaId: string; vehicleId: string; includeHouseholds: boolean; clusterRadiusM: number; shiftEnd?: string };
+export type IncidentBody = { kind: Exclude<IncidentKind, 'NEW_HIGH_PRIORITY_REQUEST'>; note?: string; location?: LatLng; radiusM?: number; delayMinutes?: number; loadPercent?: number };
+
+const routeCall = (path: string, method: string, body?: unknown) => api<{ route: ApiRoute }>(path, { method, body }).then(r => r.route);
+
+export const routesApi = {
+  list: (status?: 'LIVE' | RouteStatus) => api<{ items: RouteSummary[] }>(`/routes?limit=100${status ? `&status=${status}` : ''}`).then(r => r.items),
+  get: (id: string) => api<{ route: ApiRoute }>(`/routes/${id}`).then(r => r.route),
+  demand: (serviceAreaId: string, includeHouseholds: boolean, radiusM: number) =>
+    api<DemandPreview>(`/routes/demand?serviceAreaId=${serviceAreaId}&includeHouseholds=${includeHouseholds}&radiusM=${radiusM}`),
+  plan: (body: PlanBody) => routeCall('/routes/plan', 'POST', body),
+  publish: (id: string, expectedVersion: number) => routeCall(`/routes/${id}/publish`, 'POST', { expectedVersion }),
+  cancel: (id: string, expectedVersion: number) => routeCall(`/routes/${id}/cancel`, 'POST', { expectedVersion }),
+  reoptimize: (id: string, expectedVersion: number, includeNewRequests = true) => routeCall(`/routes/${id}/reoptimize`, 'POST', { expectedVersion, includeNewRequests }),
+  reorder: (id: string, stopIds: string[], expectedVersion: number) => routeCall(`/routes/${id}/order`, 'PUT', { stopIds, expectedVersion }),
+  incident: (id: string, body: IncidentBody) => api<{ incident: ApiIncident; route: ApiRoute }>(`/routes/${id}/incidents`, { method: 'POST', body }),
+  resolveIncident: (id: string) => api<{ incident: ApiIncident }>(`/route-incidents/${id}/resolve`, { method: 'POST' }).then(r => r.incident),
 };

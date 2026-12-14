@@ -6,7 +6,12 @@ from sqlalchemy.orm import Session
 
 from ...db import get_db
 from ...lib.authz import CurrentUser
+import logging
+
+from ..routing import service as routing
 from . import service
+
+log = logging.getLogger("safairoute.tracking")
 from .schemas import PositionsIn
 
 router = APIRouter()
@@ -15,8 +20,16 @@ Db = Annotated[Session, Depends(get_db)]
 
 @router.post("/tracking/positions")
 def send_positions(body: PositionsIn, auth: CurrentUser, db: Db):
-    """Collector: a batch of GPS readings. Each is stored and checked by the accuracy filter."""
-    return service.record_positions(db, auth, body)
+    """Collector: a batch of GPS readings. Each is stored and checked by the accuracy filter.
+    Afterwards the driver's live route is checked for a significant delay (stage 5)."""
+    result = service.record_positions(db, auth, body)
+    if result["accepted"]:
+        try:
+            routing.check_delay(db, auth.user_id)
+        except Exception:  # a failed re-plan must never lose the GPS readings already saved
+            db.rollback()
+            log.exception("Delay check failed")
+    return result
 
 
 @router.get("/tracking/live")

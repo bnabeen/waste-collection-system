@@ -7,6 +7,8 @@ import { UsersPage } from './users';
 import { ZonesPanel } from './zones';
 import { ReportsPage } from './reports';
 import { TrackingPanel } from './tracking';
+import { RoutesPanel } from './routes';
+import { VehiclesPanel } from './fleet';
 
 const pages = ['Overview', 'Reports', 'Collections', 'Routes', 'Users', 'Analytics', 'Settings'] as const;
 type Page = typeof pages[number];
@@ -41,6 +43,7 @@ export default function App() {
 function Workspace({ me, signOut }: { me: ApiUser; signOut: () => Promise<void> }) {
   const [message, setMessage] = useState('');
   const [menu, setMenu] = useState(false);
+  const [fleetVersion, setFleetVersion] = useState(0);
   const location = useLocation();
   const roleName = me.primaryRole ? roleLabel[me.primaryRole] : 'Staff';
   const page = pages.find(p => pathFor(p) === location.pathname);
@@ -52,7 +55,7 @@ function Workspace({ me, signOut }: { me: ApiUser; signOut: () => Promise<void> 
     Overview: <OverviewPage />,
     Reports: <ReportsPage notify={setMessage} />,
     Collections: <NotBuilt what="Collection schedules" needs="the fleet and scheduling modules" />,
-    Routes: <div className="page-content"><TrackingPanel /><NotBuilt what="Route planning and optimization" needs="the routing module (OSRM and OR-Tools, proposal §5.3.3)" /></div>,
+    Routes: <div className="page-content"><RoutesPanel notify={setMessage} vehiclesVersion={fleetVersion} /><VehiclesPanel notify={setMessage} onChanged={() => setFleetVersion(v => v + 1)} /><TrackingPanel /></div>,
     Users: <UsersPage me={me} notify={setMessage} />,
     Analytics: <NotBuilt what="Analytics" needs="completed collections to measure" />,
     Settings: <ZonesPanel me={me} notify={setMessage} />,

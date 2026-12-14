@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ...db import get_db
 from ...lib.authz import CurrentUser, assert_any_role
+from ..routing import service as routing
 from . import photos, service
 from .categories import Status
 from .schemas import AssignIn, CloseIn, RejectIn, ReportIn, VerifyIn
@@ -60,8 +61,15 @@ def get_report(report_id: uuid.UUID, auth: CurrentUser, db: Db):
 
 @router.post("/reports/{report_id}/verify")
 def verify(report_id: uuid.UUID, body: VerifyIn, request: Request, auth: CurrentUser, db: Db):
-    """SUBMITTED → VERIFIED with an urgency of 1–5 (used by the priority score)."""
-    return {"report": service.verify_report(db, request, auth, report_id, body)}
+    """SUBMITTED → VERIFIED with an urgency of 1–5 (used by the priority score).
+
+    If the request scores high enough and a route is on the road in its ward, the nearest such
+    route is re-planned to include it (stage 5); `routeUpdate` then says which and how."""
+    report = service.verify_report(db, request, auth, report_id, body)
+    update = routing.on_report_verified(db, request, auth, report_id)
+    if update:
+        report = service.get_report(db, auth, report_id)
+    return {"report": report, "routeUpdate": update}
 
 
 @router.post("/reports/{report_id}/reject")

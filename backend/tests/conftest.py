@@ -19,6 +19,8 @@ if not _settings.test_database_url:
     raise RuntimeError("TEST_DATABASE_URL is not set in backend/.env.")
 os.environ["DATABASE_URL"] = _settings.test_database_url
 os.environ["APP_ENV"] = "test"
+os.environ["ROUTING_TIME_LIMIT_S"] = "0.3"
+os.environ["OSRM_URL"] = ""  # tests never call a routing service
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="safairoute-test-uploads-")
 get_settings.cache_clear()
 
@@ -79,7 +81,7 @@ def ctx() -> Ctx:
     with SessionLocal() as db:
         db.execute(
             text(
-                "TRUNCATE vehicle_positions, report_photos, report_events, reports, collection_locations, zones, audit_events, invitations, sessions, role_assignments, users,"
+                "TRUNCATE route_stop_items, route_stops, route_revisions, route_incidents, routes, vehicles, vehicle_positions, report_photos, report_events, reports, collection_locations, zones, audit_events, invitations, sessions, role_assignments, users,"
                 " service_areas, organizations CASCADE"
             )
         )
