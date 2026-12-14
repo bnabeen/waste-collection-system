@@ -8,7 +8,7 @@ This file guides Claude Code (claude.ai/code) when it works in this repository.
 
 | Folder | What it is | Stack |
 | --- | --- | --- |
-| `backend/` | REST API (`/api/v1`) | Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 16 (Docker), Pydantic 2, argon2-cffi, pytest |
+| `backend/` | REST API (`/api/v1`) | Python 3.12+, FastAPI, SQLAlchemy 2, GeoAlchemy2, Alembic, PostgreSQL 16 + PostGIS (Docker), Pydantic 2, argon2-cffi, pytest |
 | `admin-portal/` | Web admin for staff | React 19, Vite, react-router-dom 7, Vitest, Playwright |
 | `mobile/` | Resident and collector app | Expo SDK 58, React Native 0.88, Expo Router, TypeScript strict |
 
@@ -27,10 +27,10 @@ Design documents at the root are the source of truth for planned behaviour, belo
 
 ### Current implementation status
 
-Only the **auth/accounts slice** is real. It covers sign-in, resident registration, staff invitations and user administration.
-- The backend has only the auth, users and service-area modules. Fleet, scheduling, routes, reports, notifications and analytics are not built.
-- In the admin portal, only sign-in, the invitation-accept page (`/invite/:token`) and **Users** call the API. The other pages (Overview, Reports, Collections, Routes, Analytics, Settings) run on demo data that `src/api.ts` keeps in `localStorage`.
-- In the mobile app, only sign-in, registration and sign-out call the API. Schedules, reports, routes and stops come from `src/mocks/data.ts` through `src/store/appStore.ts`.
+Real so far: the **auth/accounts slice** (sign-in, resident registration, staff invitations, user administration) and **zones and collection locations** (PostGIS; the resident's zone is found from their GPS point at registration).
+- The backend has the auth, users, service-area, zones and locations modules. Fleet, scheduling, routes, reports, notifications and analytics are not built. Zone boundaries are demo rectangles (seed).
+- In the admin portal, sign-in, the invitation-accept page (`/invite/:token`), **Users** and the **collection zones** panel on Settings (`src/zones.tsx`) call the API. The other pages (Overview, Reports, Collections, Routes, Analytics, the rest of Settings) run on demo data that `src/api.ts` keeps in `localStorage`.
+- In the mobile app, only sign-in, registration (with "Use my current location" via `expo-location`) and sign-out call the API. Schedules, reports, routes and stops come from `src/mocks/data.ts` through `src/store/appStore.ts`.
 - Password reset is not implemented anywhere, because it needs SMS or email delivery.
 
 ## Commands
@@ -40,16 +40,16 @@ Only the **auth/accounts slice** is real. It covers sign-in, resident registrati
 Copy-Item .env.example .env                              # first time only
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-docker compose up -d                                      # Postgres 16 on host port 5433 (not 5432)
+docker compose up -d --build                              # Postgres 16 + PostGIS on host port 5433 (not 5432)
 .venv\Scripts\python -m alembic upgrade head
-.venv\Scripts\python -m app.seed                          # Ward A/B/C plus admin/collector/resident (password = SEED_PASSWORD)
+.venv\Scripts\python -m app.seed                          # Ward A/B/C, zones A1..C2, admin/collector/resident (password = SEED_PASSWORD)
 .venv\Scripts\python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 4000   # /health, Swagger UI at /docs
 .venv\Scripts\python -m pytest                            # against the smartwaste_test DB
 .venv\Scripts\python -m pytest tests/test_users.py        # one file
 .venv\Scripts\python -m pytest -k "suspending"            # tests whose name matches
 .venv\Scripts\python -m alembic revision -m "add zones"   # new migration, then fill in upgrade()/downgrade()
 ```
-`tests/conftest.py` points the app at `TEST_DATABASE_URL`, runs `alembic upgrade head` once per run, and the `ctx` fixture truncates every table and seeds one organization, Ward A, Ward B and an admin before each test. `web_login()` signs in like the portal (with `Origin`). The database container must be up.
+`tests/conftest.py` points the app at `TEST_DATABASE_URL`, runs `alembic upgrade head` once per run, and the `ctx` fixture truncates every table and seeds one organization, Ward A, Ward B (zones A1 and B1, see `IN_A` / `IN_B` / `OUTSIDE` points) and an admin before each test. `web_login()` signs in like the portal (with `Origin`). The database container must be up.
 
 ### Admin portal (`admin-portal/`)
 ```
@@ -87,12 +87,13 @@ npx expo install <pkg>      # always use this instead of npm install for new pac
 - **CSRF:** the `guard` middleware rejects state-changing requests whose `Origin` header is not in `CORS_ORIGIN`. Native mobile requests send no Origin.
 - **Mutations:** user updates use optimistic locking. The client sends `expectedVersion`; the service runs `UPDATE ... WHERE id = ? AND version = ?` and increments `version`, answering 409 `VERSION_CONFLICT` if no row matched.
 - **Rules to keep:** a failed login gives a generic error with equal timing whether or not the account exists. Admins cannot change their own access. The last active admin cannot be suspended or demoted (`LAST_ADMIN`). Changing a user's access or suspending them revokes all their sessions. Public sign-in and registration are rate limited per IP (`app/lib/rate_limit.py`, off in tests).
+- **Geometry:** PostGIS, SRID 4326 (GPS). `app/lib/geo.py` validates GeoJSON boundaries (`Boundary`), builds points (`point_sql`, note `ST_MakePoint(longitude, latitude)`), and `find_zone()` does the point-in-zone lookup. API point objects use named `latitude`/`longitude`; GeoJSON positions are `[longitude, latitude]`. Active zones must not overlap (409 `ZONE_OVERLAP`).
 - **Schema:** some CHECK constraints exist only in the migration SQL: each user needs an email or phone, emails are stored in lowercase, role scope must match the area, and non-invited users must have a password. Residents can register by phone alone. `users.email` is nullable and `(organization_id, phone)` is unique. The system serves a single organization with time zone `Asia/Kathmandu`.
 
 ## Admin portal architecture
 
 - `src/http.ts` holds the real API client (`api<T>()`, `ApiError`, `authApi`, `usersApi`) and DTO types that mirror `backend/app/modules/users/dto.py`. Keep the two in sync. It sends `credentials: 'include'` and uses relative `/api/v1`, which the Vite proxy forwards, so the cookie is same-origin. A 401 on a protected call dispatches the `auth:expired` window event.
-- `src/auth.tsx` contains the login and invitation-accept pages. `src/users.tsx` is the live Users page, which polls every 15s. `src/App.tsx` holds routing plus every demo page. `src/components.tsx` holds shared UI. `src/data.ts` and `src/api.ts` hold the demo data and its `localStorage` repository.
+- `src/auth.tsx` contains the login and invitation-accept pages. `src/users.tsx` is the live Users page, which polls every 15s. `src/zones.tsx` is the live zones panel on Settings; `src/geo.ts` converts between "latitude, longitude" text and GeoJSON (`[longitude, latitude]`) and projects zones onto the SVG map. `src/App.tsx` holds routing plus every demo page. `src/components.tsx` holds shared UI. `src/data.ts` and `src/api.ts` hold the demo data and its `localStorage` repository.
 - Design tokens and responsive styles live in `src/styles.css`. The Figma SVG icons are in `public/assets/`. The UI still uses the brand name "SmartWaste".
 - Only ADMIN and SUPERVISOR accounts can use the portal. Residents and collectors are sent to the mobile app.
 

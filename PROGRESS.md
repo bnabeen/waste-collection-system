@@ -33,7 +33,7 @@ The examiners will compare the final report with the proposal, so explain each d
 | Citizen and driver app | Flutter (Dart) | Expo / React Native (TypeScript) | **Differs.** Record the reason |
 | Admin dashboard | React.js | React 19 + Vite | Matches |
 | Backend | FastAPI (Python) | FastAPI + SQLAlchemy 2 + Alembic (Python) | **Matches** (moved from Express on 2026-12-14) |
-| Database | PostgreSQL + PostGIS | PostgreSQL 16, **no PostGIS yet** | Partial. Switch the image to `postgis/postgis:16` |
+| Database | PostgreSQL + PostGIS | PostgreSQL 16 + PostGIS 3 (own image, `backend/docker/db.Dockerfile`) | **Matches** (PostGIS added 2026-12-14) |
 | Map and road data | OpenStreetMap | Not built (admin map is a static drawing) | Not started |
 | Routing engine | OSRM | Not built | Not started |
 | Route optimization | Google OR-Tools | Not built | Not started. The backend is Python, so OR-Tools can run in-process if used |
@@ -50,7 +50,7 @@ Status values: **Done**, **Partial**, **Demo** (UI on sample data only), **Not s
 | Requirement | Backend | Mobile app | Status |
 | --- | --- | --- | --- |
 | Registration and authentication | Done | Done | **Done** |
-| Find the citizen's collection zone from their location | Not started (registration picks a ward from a list) | Ward picker | Partial |
+| Find the citizen's collection zone from their location | Done (point-in-zone lookup, home location saved) | Done ("Use my current location"; ward picker kept as fallback) | **Done** (demo zone map) |
 | View collection schedule for their area | Not started | Demo (`src/mocks/data.ts`) | Demo |
 | Notification before scheduled collection | Not started | Not started | Not started |
 | Notification when the vehicle is approaching | Not started | Not started | Not started |
@@ -64,7 +64,7 @@ Status values: **Done**, **Partial**, **Demo** (UI on sample data only), **Not s
 | --- | --- | --- | --- |
 | Admin login | Done | Done | **Done** |
 | Staff accounts, invitations, roles, suspend | Done | Done (Users page) | **Done** |
-| Manage wards and collection zones | Partial (wards list only) | Demo (Settings) | Partial |
+| Manage wards and collection zones | Done (zones API with polygons, overlap check, audit) | Done (Settings: zone map, add, edit, (de)activate) | **Done** (demo boundaries until the real study-ward map is drawn) |
 | Manage collection requests and reports (verify, assign, close) | Not started | Demo (Reports) | Demo |
 | Register and manage vehicles and drivers | Not started (drivers are user accounts) | Demo (Routes) | Partial |
 | Manage collection schedules | Not started | Demo (Collections) | Demo |
@@ -100,8 +100,9 @@ Status values: **Done**, **Partial**, **Demo** (UI on sample data only), **Not s
 | Audit log of admin actions | Done for accounts | Extend to every new module |
 | Error format with per-field errors | Done | `sysem-design.md` §12.5 |
 | Password reset | Not started | Needs SMS or email delivery |
-| Backend tests | Done for auth and users (16 pytest tests) | Add tests for each new module |
-| Admin portal end-to-end tests | Done | Playwright, with a fake API |
+| Backend tests | Done for auth, users, zones and locations (25 pytest tests) | Add tests for each new module |
+| Map data (PostGIS) | Done | Zones and locations in SRID 4326; zone boundaries are demo rectangles until the real study-ward map is drawn |
+| Admin portal end-to-end tests | Done | Playwright, with a fake API (9 tests, including zones) |
 
 ## 4. Completed work log
 
@@ -116,10 +117,59 @@ Dates are AD, taken from the files and git history.
 | 2026-12-14 | Added this tracker and `SUPERVISOR-LOG.md`; corrected the status note in `sysem-design.md` | `PROGRESS.md`, `SUPERVISOR-LOG.md` |
 | 2026-12-14 | Planned tasks T1–T23 and D1–D4; set the mid-defence scope (§5.1) against the proposal and the syllabus | `PROGRESS.md` §5 |
 | 2026-12-14 | **Backend moved from Express/Prisma to FastAPI** (proposal §5.1.3): same endpoints, JSON, error format and tables; Alembic migrations; 16 pytest tests pass; sign-in checked through the admin portal proxy and as the mobile app | `backend/` |
+| 2026-12-14 | **V1 (T1 backend, T2): PostGIS, zones, collection locations.** Database image now has PostGIS; migration `0002` adds `zones` (polygons, no overlaps) and `collection_locations` (points); 6 demo zones seeded; `GET /zones/locate`, zone and location admin endpoints, `PUT /me/location`; registration accepts a GPS point and finds the zone and ward (proposal §5.3.1 step 1). Mobile sign-up has "Use my current location" (`expo-location`). 25 pytest tests pass; sign-up checked in the browser (point in Zone B1 → Ward B) | `backend/`, `mobile/` |
+| 2026-12-14 | **V1 finished: admin zone management.** Settings page shows a zone map drawn from the PostGIS boundaries and resident locations, a zone table (ward, area, locations, status), and add / edit / (de)activate on the live API; overlaps are rejected by the server. Boundary text helpers with unit tests; Playwright test for zones. Checked in the browser against the real backend | `admin-portal/src/zones.tsx`, `src/geo.ts` |
 
 ## 5. Task plan
 
 Status values: **Todo**, **In progress**, **Done**. Supervisor suggestions are marked **[S-n]**, see `SUPERVISOR-LOG.md`. Do tasks in ID order; each one depends on the tasks above it.
+
+### 5.0 Next phase: supervisor visit 3
+
+**Visit date:** to be confirmed (assumed about one week after visit 2, like visits 1→2). Adjust the scope when the date is known.
+
+**Theme:** "Citizen demand reaches the municipality, gets ranked by the algorithm, and the vehicle can be tracked." This covers proposal §5.3.1 steps 2–4 and §5.3.3 stage 2, and responds to both supervisor suggestions.
+
+| # | Task | From | What to show the supervisor | Priority |
+| --- | --- | --- | --- | --- |
+| V1 | PostGIS, ward zones (polygons) and collection locations with coordinates; the citizen's zone is found from their location | T1, T2 | Seeded study-ward zones; registering a resident from a map pin or GPS point puts them in the right zone | Must · **Done 2026-12-14** (real study-ward boundaries still needed from the team) |
+| V2 | Citizen requests and reports: type, description, **GPS point and timestamp captured automatically**, photo, estimated waste amount (small / medium / large) | T4 | Submit a missed-collection report with a photo from the mobile app | Must |
+| V3 | Admin verification: verify (set urgency 1–5), reject, assign, close; status history; citizen sees the status | T5 | The Reports page in the admin portal on real data; the citizen's "My reports" updates | Must |
+| V4 | **Priority scoring (algorithm stage 2)** with the proposal's exact weights; unit-tested function; admin list sorted by score with each factor shown | T6 | Two verified requests ranked differently, with the score breakdown explained | Must |
+| V5 | **[S-2] Driver GPS sharing with accuracy filtering**: high-accuracy mode, drop readings worse than ~30 m, drop impossible jumps (speed check), send every ~5 s / 10 m while the route screen is open | T12 | Raw vs. filtered points for the same walk; explain each filter | Must |
+| V6 | **[S-1] In-app notifications, first part**: a notification record when a report changes status; notification list in the mobile app | T14 | Admin verifies a report → the citizen sees a notification | Should |
+| V7 | Vehicles: number, capacity, status; assign a driver | T3 | Admin vehicle list | Should |
+| V8 | Diagrams for the report: use case, ER diagram, report-lifecycle state diagram | D2 | Printouts or slides | Should |
+
+**Data needed by the priority score** (design V2–V3 around it so V4 needs no schema change):
+
+| Factor (weight) | Source | Normalized to 0–1 |
+| --- | --- | --- |
+| Urgency (0.30) | Set by the admin when verifying, 1–5 | value ÷ 5 |
+| Waiting time (0.25) | Time since verification | hours ÷ 72, capped at 1 |
+| Estimated waste amount (0.20) | Chosen by the citizen | small 0.33, medium 0.66, large 1 |
+| Sanitation risk (0.15) | Fixed per report type (illegal dumping high, missed pickup medium, ...) | table value |
+| Missed-collection history (0.10) | Missed-collection reports at the same place in the last 30 days | count ÷ 3, capped at 1 |
+
+The normalization rules are the team's addition; the proposal gives only the weights. Explain them in the report.
+
+**Technical notes**
+- Changing the Docker image to `postgis/postgis:16` keeps the existing data (same PostgreSQL major version). The migration runs `CREATE EXTENSION postgis`.
+- Photo upload needs its own endpoint that is exempt from the 100 KB JSON body limit; store files under `backend/uploads/` for development, with a size and type check.
+- Mobile needs `expo-location` (`npx expo install expo-location`). Tracking only while the app is open is enough for this visit; background tracking needs a development build.
+
+**Demo script for the visit (about 5 minutes)**
+1. Resident registers → zone found from their location.
+2. Resident submits a report with a photo; GPS and time are filled in automatically.
+3. Admin verifies it and sets urgency → priority list re-ranks; explain the formula.
+4. Resident sees the status change and a notification.
+5. Driver opens the route screen and walks → admin sees filtered GPS points.
+
+**Questions to ask the supervisor**
+1. Route optimization: write our own algorithm (the syllabus prefers this), or use Google OR-Tools as in the proposal, or our own with OR-Tools as a comparison?
+2. Is phone GPS acceptable for the prototype, or is the ESP32 device expected?
+3. Is the change from Flutter to React Native acceptable if explained in the report?
+4. Mid-term defence date and what the progress report must contain.
 
 ### 5.1 Mid-term defence scope (milestone M1)
 
@@ -131,8 +181,8 @@ The syllabus says the mid-term defence is in the **12th week** of the semester, 
 
 | ID | Task | Proposal ref | Deliverable | Status |
 | --- | --- | --- | --- | --- |
-| T1 | Switch DB to PostGIS; add zones (ward polygons) and collection locations with coordinates | §4.1, §5.3.1 step 1 | Migration, seed for the study ward, API, admin Settings uses real data | Todo |
-| T2 | Find the citizen's zone automatically from their location at registration | §5.3.1 step 1 | Registration takes a map pin or GPS point; backend looks up the zone | Todo |
+| T1 | Switch DB to PostGIS; add zones (ward polygons) and collection locations with coordinates | §4.1, §5.3.1 step 1 | Migration, seed for the study ward, API, admin Settings uses real data | **Done** except the real study-ward boundaries (demo rectangles seeded; load the real map through the Settings page or `POST /zones` once traced) |
+| T2 | Find the citizen's zone automatically from their location at registration | §5.3.1 step 1 | Registration takes a map pin or GPS point; backend looks up the zone | **Done** (GPS point; a map pin can be added with the map work in T11) |
 | T3 | Vehicles (number, capacity, status) and driver assignment | §5.1.3 municipal | API + admin page replacing the demo fleet data | Todo |
 | T4 | Citizen requests and reports: type, description, GPS point, timestamp, photo upload | §5.1.3 citizen, §5.3.1 step 2 | API + mobile report and request screens on real data | Todo |
 | T5 | Admin verification flow: verify, reject, assign, close; citizen sees status | §5.3.1 steps 2 and 6 | Admin Reports page on real data; status history | Todo |

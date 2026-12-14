@@ -26,7 +26,7 @@ python -m venv .venv
 ```
 
 ```powershell
-docker compose up -d
+docker compose up -d --build         # first run builds Postgres 16 + PostGIS (docker/db.Dockerfile)
 ```
 
 ```powershell
@@ -66,17 +66,19 @@ table is unused and can be dropped.
 | `app/models.py` | Tables as SQLAlchemy classes |
 | `app/errors.py` | `AppError` and the error envelope |
 | `app/middleware.py` | Request id, security headers, body size limit, CSRF origin check, CORS |
-| `app/lib/` | `authz.py` (sign-in check, roles, ward scope), `security.py` (argon2, tokens), `audit.py`, `rate_limit.py`, `contact.py` |
+| `app/lib/` | `authz.py` (sign-in check, roles, ward scope), `security.py` (argon2, tokens), `geo.py` (PostGIS: GeoJSON checks, point-in-zone lookup), `audit.py`, `rate_limit.py`, `contact.py` |
 | `app/modules/<name>/` | One folder per feature: `router.py` (HTTP), `schemas.py` (request validation), `service.py` (logic and database) |
 | `alembic/versions/` | Database migrations |
 | `tests/` | pytest tests against the test database |
 
-## Database (migration `0001`)
+## Database (migrations `0001` and `0002`)
 
 | Table | Purpose |
 | --- | --- |
 | `organizations` | Operating municipality (time zone `Asia/Kathmandu`) |
-| `service_areas` | Wards (seed: Ward A, B, C) |
+| `service_areas` | Wards (seed: Ward A, B, C). `boundary` is the union of the ward's active zones |
+| `zones` | Collection zones in a ward, `boundary` MultiPolygon (SRID 4326, GiST index). Active zones may not overlap. Seed: A1/A2, B1/B2, C1/C2 (demo rectangles at Balkumari, Lalitpur) |
+| `collection_locations` | Points vehicles serve: `location` Point (SRID 4326), zone found automatically. A resident has one active home location |
 | `users` | Every account: residents, collectors, supervisors, admins. `status` INVITED / ACTIVE / SUSPENDED, `version` for optimistic locking |
 | `role_assignments` | Role + scope: ORGANIZATION-wide or one SERVICE_AREA |
 | `sessions` | SHA-256 hash of each session token, expiry, revocation, IP, user agent |
@@ -90,11 +92,18 @@ email stored lower-case, a password is required for every non-invited account.
 
 | Method and path | Who | Purpose |
 | --- | --- | --- |
-| `POST /auth/register` | Public (rate limited) | Resident self-registration: name, phone, ward, password |
+| `POST /auth/register` | Public (rate limited) | Resident self-registration: name, phone, password, and either `location` `{latitude, longitude}` (zone and ward found from it, saved as the home location) or `serviceAreaId` |
 | `POST /auth/login` | Public (rate limited) | Email or phone + password. `client: "web"` sets the HttpOnly `sw_session` cookie; `client: "mobile"` returns the token once |
 | `POST /auth/logout` | Signed in | Revoke the session, clear the cookie |
 | `GET /me` | Signed in | Account, roles and service area |
 | `GET /service-areas` | Public | Active wards (id, code, name) for the registration form |
+| `GET /zones/locate?latitude=&longitude=` | Public | Zone and ward containing a point; 404 `OUTSIDE_SERVICE_AREA` |
+| `GET /zones` | Admin; supervisor (own areas) | Zones with GeoJSON boundary, area in m², location count. `serviceAreaId`, `includeInactive` |
+| `POST /zones` | Admin | Create a zone: `code`, `name`, `serviceAreaId`, `boundary` (GeoJSON Polygon or MultiPolygon). 409 `ZONE_OVERLAP` |
+| `PATCH /zones/{id}` | Admin | Rename, redraw or (de)activate (`expectedVersion` required). Locations are re-assigned to the zone that now contains them |
+| `GET /collection-locations` | Admin; supervisor (own areas) | Active locations with coordinates, zone, ward, resident. `serviceAreaId`, `zoneId`, `limit` ≤ 1000 |
+| `POST /collection-locations` | Admin | Add a collection point with no account (for example a shared bin spot) |
+| `GET /me/location`, `PUT /me/location` | Resident | Own home location; moving it into another ward also moves the resident's ward |
 | `GET /users` | Admin; supervisor (own areas) | List with `q`, `role`, `status`, `serviceAreaId`, cursor pagination (`limit` ≤ 100) |
 | `POST /staff-invitations` | Admin | Create an INVITED collector / supervisor / admin and a 72-hour invitation link |
 | `POST /users/{id}/invitations` | Admin | New link for a pending invitation |
@@ -129,4 +138,5 @@ or suspended, access changes and suspension revoke the user's sessions.
 8. **Role changes replace the assignment** (old one recorded in `audit_events`) instead of closing it with `effective_until`.
 9. **Password reset is not implemented** (needs SMS/email delivery). The app's Reset password screen says so.
 10. Single organization: sign-in looks up the email or phone without an organization selector.
-11. **No PostGIS yet.** The proposal uses PostgreSQL + PostGIS; it is added with zones and locations (task T1).
+11. **PostGIS is built into our own image** (`docker/db.Dockerfile`: `postgres:16` plus the PostGIS package) instead of `postgis/postgis`, because that image's different system libraries caused a text-sorting (collation) mismatch with the existing data. Run `docker compose up -d --build` after pulling.
+12. **Zone boundaries are demo rectangles.** The real ward and zone map of the study area still has to be drawn (for example traced in QGIS / geojson.io from OpenStreetMap) and loaded through `POST /zones`.

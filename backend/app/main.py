@@ -14,7 +14,9 @@ from .errors import install_error_handlers
 from .middleware import install_middleware
 from .modules import service_areas
 from .modules.auth.router import router as auth_router
+from .modules.locations.router import router as locations_router
 from .modules.users.router import router as users_router
+from .modules.zones.router import router as zones_router
 
 API_PREFIX = "/api/v1"
 
@@ -48,6 +50,8 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix=API_PREFIX, tags=["auth"])
     app.include_router(users_router, prefix=API_PREFIX, tags=["users"])
     app.include_router(service_areas.router, prefix=API_PREFIX, tags=["service areas"])
+    app.include_router(zones_router, prefix=API_PREFIX, tags=["zones"])
+    app.include_router(locations_router, prefix=API_PREFIX, tags=["collection locations"])
     return app
 
 

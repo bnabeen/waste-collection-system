@@ -97,6 +97,29 @@ test('staff invitation, permissions and settings persist', async ({ page }) => {
   await expect(page.getByText('Service areas · Ward A, Ward B, Ward D (sample)')).toBeVisible();
 });
 
+test('zones load from the API, draw on the map, and can be added and edited', async ({ page }) => {
+  await page.goto('/settings');
+  await expect(page.getByRole('img', { name: /Zone map: A1 in Ward A, B1 in Ward B; 1 collection locations/ })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '61.6 ha' }).first()).toBeVisible();
+  await page.getByRole('button', { name: '+ Add zone' }).click();
+  await page.getByLabel('Zone code').fill('a2');
+  await page.getByLabel('Zone name').fill('Zone A2');
+  await page.getByLabel('Boundary corners').fill('27.665, 85.330\n27.672, 85.330');
+  await page.getByRole('button', { name: 'Create zone' }).click();
+  await expect(page.getByText('A boundary needs at least 3 corners.')).toBeVisible();
+  await page.getByLabel('Boundary corners').fill('27.665, 85.330\n27.672, 85.330\n27.672, 85.338\n27.665, 85.338');
+  await page.getByRole('button', { name: 'Create zone' }).click();
+  await expect(page.getByRole('button', { name: 'Select zone A2' })).toBeVisible();
+  await expect(page.getByRole('img', { name: /A2 in Ward A/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Select zone B1' }).click();
+  await page.getByRole('button', { name: 'Edit zone' }).click();
+  await expect(page.getByLabel('Boundary corners')).toHaveValue('27.672, 85.338\n27.679, 85.338\n27.679, 85.346\n27.672, 85.346');
+  await page.getByLabel('Status').selectOption('Inactive');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Zone B1 updated.')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Inactive' })).toBeVisible();
+});
+
 test('keyboard dialog traps focus, cancels and returns focus', async ({ page }) => {
   await page.goto('/users');
   const trigger = page.getByRole('button', { name: '+ Add staff account', exact: true });

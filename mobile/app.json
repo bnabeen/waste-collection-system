@@ -43,7 +43,13 @@
           "microphonePermission": false
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "SafaiRoute uses your location to find your collection zone and to tag waste reports."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

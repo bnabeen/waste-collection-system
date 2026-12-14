@@ -1,6 +1,8 @@
 // HTTP client for the SafaiRoute API. Vite proxies /api to the backend (vite.config.ts),
 // so the browser sees one origin and the HttpOnly session cookie just works.
 
+import type { Boundary } from './geo';
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -101,4 +103,37 @@ export const usersApi = {
   updateAccess: (id: string, body: { role: RoleCode; serviceAreaId: string | null; expectedVersion: number }) => api<{ user: ApiUser }>(`/users/${id}/access`, { method: 'PATCH', body }).then(r => r.user),
   suspend: (id: string, expectedVersion: number) => api<{ user: ApiUser }>(`/users/${id}/suspend`, { method: 'POST', body: { expectedVersion } }).then(r => r.user),
   reactivate: (id: string, expectedVersion: number) => api<{ user: ApiUser }>(`/users/${id}/reactivate`, { method: 'POST', body: { expectedVersion } }).then(r => r.user),
+};
+
+// ───────── Zones and collection locations (backend/app/modules/zones, locations) ─────────
+
+export type ApiZone = {
+  id: string;
+  code: string;
+  name: string;
+  serviceArea: AreaRef;
+  active: boolean;
+  version: number;
+  boundary: Boundary;
+  areaSqM: number | null;
+  locationCount: number;
+};
+export type ApiLocation = {
+  id: string;
+  label: string;
+  address: string | null;
+  latitude: number;
+  longitude: number;
+  zone: { id: string; code: string; name: string } | null;
+  serviceArea: AreaRef;
+  resident: { id: string; displayName: string } | null;
+  active: boolean;
+  version: number;
+};
+
+export const zonesApi = {
+  list: () => api<{ items: ApiZone[] }>('/zones?includeInactive=true').then(r => r.items),
+  locations: () => api<{ items: ApiLocation[] }>('/collection-locations?limit=1000').then(r => r.items),
+  create: (body: { code: string; name: string; serviceAreaId: string; boundary: Boundary }) => api<{ zone: ApiZone }>('/zones', { method: 'POST', body }).then(r => r.zone),
+  update: (id: string, body: { name?: string; boundary?: Boundary; active?: boolean; expectedVersion: number }) => api<{ zone: ApiZone }>(`/zones/${id}`, { method: 'PATCH', body }).then(r => r.zone),
 };

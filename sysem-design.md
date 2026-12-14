@@ -7,7 +7,7 @@
 **Document filename:** `sysem-design.md`, as requested  
 **Project:** Smart Waste Collection System
 
-> **Status update (14 December 2026):** the authentication and accounts part is now built: a FastAPI backend (`backend/`, Python, as in the proposal), real sign-in in the admin portal, and a mobile app (`mobile/`) with real sign-in and registration. Everything else below is still proposed. See `PROGRESS.md` for the current module-by-module status. The approved project proposal is the primary source for scope and the algorithm; this document must not contradict it.
+> **Status update (14 December 2026):** the authentication and accounts part is now built: a FastAPI backend (`backend/`, Python, as in the proposal), real sign-in in the admin portal, and a mobile app (`mobile/`) with real sign-in and registration. Collection zones and locations are built on PostGIS, and a new resident's zone is found from their GPS location. Everything else below is still proposed. See `PROGRESS.md` for the current module-by-module status. The approved project proposal is the primary source for scope and the algorithm; this document must not contradict it.
 >
 > *Original note (30 November 2026):* The implemented product is currently an admin frontend demo. The backend, database, resident application, collector application, authentication, notification delivery, live tracking, and route optimization described as proposed in this document do not exist in the current codebase. Proposed rules and architecture provide a concrete baseline for the next development stages; they are not evidence of deployed capabilities or approved municipal policies.
 
@@ -135,7 +135,7 @@ The current application is a React + TypeScript + Vite single-page admin portal 
 | Optimize route | Saves a local `optimized` flag | A real planning algorithm and review workflow |
 | Users | Add local staff record and edit role/status | Identity provisioning, invitations, authentication, scoped permissions |
 | Analytics | Fixed sample metrics/chart and filterable sample area rows | Metric definitions, aggregate queries, and time-zone handling |
-| Settings | Editable local service areas/categories and preferences | Persistent organizational configuration and enforced access controls |
+| Settings | **Collection zones from the API** (zone map drawn from PostGIS boundaries, add zone, rename, redraw, (de)activate; overlap rejected by the server); waste categories and preferences still local demo values | Street-map tiles (T10), real study-ward boundaries, persistent categories and preferences |
 | CSV | Downloads filtered local rows; quotes fields and neutralizes formula prefixes | Server-side export authorization and large-export handling |
 | Persistence | Browser local storage | PostgreSQL, transactions, backups, and multi-user concurrency |
 | Testing | Unit and browser suites | Backend, security, recovery, load, and broader browser/device coverage |
@@ -564,8 +564,9 @@ The presence of an organization ID does not by itself make a system safe for mul
 | `sessions` | id, user_id, token_hash/reference, expires_at, revoked_at | Use when sessions are managed locally rather than wholly by an identity provider |
 | `service_areas` | id, organization_id, name, code, time_zone, boundary_reference, active | Unique area code per organization |
 | `waste_categories` | id, organization_id, code, name, handling_notes, active | Stable category codes; do not store all categories in one comma-separated field |
-| `collection_locations` | id, area_id, display_name, address, latitude, longitude, access_notes, active | A location belongs to an area; sensitive access notes have staff-only visibility |
-| `resident_locations` | user_id, location_id, relationship, verified_at, active | Many residents may share a location; ownership/verification policy required |
+| `zones` | id, organization_id, service_area_id, code, name, boundary (PostGIS MultiPolygon, SRID 4326), active, version | **Built (v1.3).** Collection zones inside a ward; active zones must not overlap; unique code per organization |
+| `collection_locations` | id, service_area_id, zone_id, resident_id, label, address, location (PostGIS Point, SRID 4326), active, version | **Built (v1.3).** Zone found from the point; re-assigned when zones are redrawn; one active home location per resident. `access_notes` not added yet |
+| `resident_locations` | user_id, location_id, relationship, verified_at, active | Deferred: for now `collection_locations.resident_id` links a resident to one home location. Add this table if residents must share a location |
 | `service_calendar_exceptions` | id, area_id, service_date, category_id, rule, reason | Handles holidays and exceptional service adjustments |
 
 ### 11.4 Workforce, fleet, and route entities
@@ -1260,3 +1261,5 @@ Keep `admin-portal/README.md` focused on running the frontend and `admin-portal/
 | 1.0 | 30 November 2026 | Created detailed system design grounded in the existing admin frontend, with explicitly labeled proposed backend and complete-product design |
 | 1.1 | 14 December 2026 | Status note updated for the built auth backend, admin sign-in and mobile app; module progress moved to `PROGRESS.md`; supervisor visits in `SUPERVISOR-LOG.md`; task plan and mid-defence scope in `PROGRESS.md` §5. Note: the route algorithm follows proposal §5.3.3 (priority scoring, demand aggregation, route optimization, dynamic re-optimization), which takes precedence over the "optional optimization" wording in §14.2 |
 | 1.2 | 14 December 2026 | Backend moved from Node/Express/Prisma to Python/FastAPI/SQLAlchemy/Alembic to match the proposal's software requirements. API contract (§12), error envelope (§12.5) and database tables unchanged |
+| 1.3 | 14 December 2026 | PostGIS added (proposal: PostgreSQL/PostGIS). New `zones` table (collection zones as polygons inside a ward; active zones may not overlap). §11.3 `collection_locations` built with a PostGIS point and an automatic zone; a resident's home location replaces the separate `resident_locations` table for now (one active home per resident). `service_areas.boundary_reference` is a PostGIS outline computed from the ward's zones. Registration takes a GPS point and finds the zone (proposal §5.3.1 step 1). New endpoints in `backend/README.md` |
+| 1.4 | 14 December 2026 | Admin portal Settings page manages collection zones on the live API (`GET/POST/PATCH /zones`, `GET /collection-locations`). The zone map is an SVG drawn from the real coordinates; street tiles arrive with the map task (T10). Boundaries are entered as "latitude, longitude" corners or pasted GeoJSON |

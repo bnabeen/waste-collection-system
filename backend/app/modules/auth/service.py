@@ -7,9 +7,11 @@ from sqlalchemy.orm import Session
 from ...errors import AppError, conflict, field_error
 from ...lib.audit import write_audit
 from ...lib.contact import normalize_email, normalize_phone
+from ...lib.geo import find_zone
 from ...lib.request_info import utcnow
 from ...lib.security import hash_password, verify_password
 from ...models import RoleAssignment, ServiceArea, User
+from ..locations.service import add_home_location, outside_service_area
 from .schemas import RegisterIn
 
 
@@ -39,9 +41,20 @@ def record_login(db: Session, request: Request, user: User) -> None:
 
 
 def register_resident(db: Session, request: Request, data: RegisterIn) -> User:
-    area = db.scalar(select(ServiceArea).where(ServiceArea.id == data.service_area_id, ServiceArea.active.is_(True)))
-    if area is None:
-        raise field_error("serviceAreaId", "Select a valid service area.")
+    # The ward comes from the citizen's location when they share it (proposal §5.3.1 step 1),
+    # otherwise from the ward they picked.
+    zone = None
+    if data.location is not None:
+        zone = find_zone(db, data.location.latitude, data.location.longitude)
+        if zone is None:
+            raise outside_service_area()
+        area = zone.service_area
+    elif data.service_area_id is not None:
+        area = db.scalar(select(ServiceArea).where(ServiceArea.id == data.service_area_id, ServiceArea.active.is_(True)))
+        if area is None:
+            raise field_error("serviceAreaId", "Select a valid service area.")
+    else:
+        raise field_error("serviceAreaId", "Select your service area or share your location.")
 
     same_contact = [User.phone == data.phone] + ([User.email == data.email] if data.email else [])
     taken = db.scalar(select(User).where(User.organization_id == area.organization_id, or_(*same_contact)).limit(1))
@@ -62,6 +75,10 @@ def register_resident(db: Session, request: Request, data: RegisterIn) -> User:
     )
     db.add(user)
     db.flush()
+    if zone is not None and data.location is not None:
+        add_home_location(
+            db, user=user, zone=zone, latitude=data.location.latitude, longitude=data.location.longitude, address=data.address or None
+        )
     write_audit(
         db,
         request,
@@ -70,6 +87,6 @@ def register_resident(db: Session, request: Request, data: RegisterIn) -> User:
         action="auth.register",
         entity_type="user",
         entity_id=user.id,
-        changes={"role": "RESIDENT", "serviceArea": area.code},
+        changes={"role": "RESIDENT", "serviceArea": area.code, "zone": zone.code if zone else None},
     )
     return user
