@@ -1,13 +1,13 @@
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
-import { AppHeader, AppText, Button, Card, EmptyState, ListItemCard, Notice, RouteMap, Screen, StatusChip } from '@/components/ui';
-import { useLocationSharing } from '@/hooks/useLocationSharing';
+import { AppHeader, AppText, Button, Card, EmptyState, ListItemCard, LiveMap, Notice, Screen, StatusChip } from '@/components/ui';
+import { useRouteSharing } from '@/hooks/routeSharing';
+import { stopMarker, vehicleMarker } from '@/lib/routeMap';
 import { pendingStops } from '@/lib/stops';
 import { COLLECTOR } from '@/mocks/data';
 import { useAppStore } from '@/store/appStore';
-import { spacing } from '@/theme/theme';
+import { sizes, spacing } from '@/theme/theme';
 
 const openStop = (id: string) => router.push({ pathname: '/collector/route/stop/[id]', params: { id } });
 
@@ -16,16 +16,10 @@ export default function RouteScreen() {
   const stops = useAppStore((s) => s.stops);
   const pending = pendingStops(stops);
   const next = pending[0];
-  // Location is shared while this screen is in view (supervisor suggestion S-2; V5).
-  const [focused, setFocused] = useState(false);
-  const [paused, setPaused] = useState(false);
-  useFocusEffect(
-    useCallback(() => {
-      setFocused(true);
-      return () => setFocused(false);
-    }, []),
-  );
-  const sharing = useLocationSharing(focused && !paused);
+  // Location is shared while the Route tab is open (supervisor suggestion S-2; V5).
+  const { sharing, paused, setPaused } = useRouteSharing();
+  const firstPending = stops.findIndex((s) => s.status === 'pending');
+  const done = stops.length - pending.length;
 
   return (
     <Screen>
@@ -45,7 +39,13 @@ export default function RouteScreen() {
         <Button label={paused ? 'Resume sharing' : 'Pause sharing'} variant="secondary" onPress={() => setPaused(!paused)} />
       </Card>
       {sharing.error ? <Notice tone="danger" message={sharing.error} /> : null}
-      <RouteMap />
+      <LiveMap
+        height={sizes.routeMapHeight}
+        accessibilityLabel={`Route map: ${done} of ${stops.length} stops done${next ? `, next stop ${next.id} ${next.name}` : ''}${sharing.position ? '. Your vehicle is shown in orange.' : '.'}`}
+        path={{ points: stops, doneCount: firstPending < 0 ? stops.length : firstPending }}
+        markers={[...stops.map((s) => stopMarker(s, next?.id, () => openStop(s.id))), ...vehicleMarker(sharing)]}
+      />
+      <AppText variant="caption">Tap a stop to open it. The line joins stops in order; road directions come with route planning.</AppText>
       <View style={styles.row}>
         <StatusChip label={`Route ${COLLECTOR.route}`} />
         <StatusChip label={`${pending.length} stops remaining`} tone="warning" />

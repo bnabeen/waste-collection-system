@@ -45,6 +45,9 @@ export const colors = {
   mapAccuracy: 'rgba(230, 162, 60, 0.18)',
   mapHome: '#176B47',
   mapAttribution: 'rgba(255, 255, 255, 0.85)',
+  // Collector route on the live map: driven part, part still to drive.
+  mapRouteDone: '#176B47',
+  mapRouteAhead: 'rgba(23, 107, 71, 0.45)',
   // Calendar day cell (Resident / Schedule).
   dayCell: '#EEF2EE',
 } as const;
@@ -84,7 +87,10 @@ export const sizes = {
   tabItemWidth: 83,
   tabItemHeight: 53,
   liveMapHeight: 260,
+  routeMapHeight: 360,
   mapMarker: 18,
+  mapStop: 24,
+  mapRouteLine: 4,
 } as const;
 
 export const fontFamily = {

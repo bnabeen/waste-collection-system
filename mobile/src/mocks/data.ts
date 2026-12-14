@@ -25,6 +25,9 @@ export type Stop = {
   ward: string;
   wasteType: string;
   status: StopStatus;
+  /** Demo point inside the seeded zone of the ward (backend/app/seed.py); real stops come with routes (T8). */
+  latitude: number;
+  longitude: number;
   /** Time of the collection or exception, shown in History. */
   timeLabel?: string;
   exceptionReason?: string;
@@ -71,13 +74,15 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
 ];
 
 export const INITIAL_STOPS: Stop[] = [
-  { id: '01', name: 'Main road', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 8:05 AM' },
-  { id: '02', name: 'School gate', ward: 'Ward A', wasteType: 'Recyclables', status: 'collected', timeLabel: 'Today · 8:22 AM' },
-  { id: '03', name: 'Temple square', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 8:41 AM' },
-  { id: '04', name: 'Health post', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 9:02 AM' },
-  { id: '05', name: 'Bus park', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 9:28 AM' },
+  { id: '01', latitude: 27.6775, longitude: 85.331, name: 'Main road', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 8:05 AM' },
+  { id: '02', latitude: 27.6766, longitude: 85.3319, name: 'School gate', ward: 'Ward A', wasteType: 'Recyclables', status: 'collected', timeLabel: 'Today · 8:22 AM' },
+  { id: '03', latitude: 27.6758, longitude: 85.3331, name: 'Temple square', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 8:41 AM' },
+  { id: '04', latitude: 27.6748, longitude: 85.3339, name: 'Health post', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 9:02 AM' },
+  { id: '05', latitude: 27.6738, longitude: 85.3327, name: 'Bus park', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 9:28 AM' },
   {
     id: '06',
+    latitude: 27.6728,
+    longitude: 85.3315,
     name: 'Residential lane',
     ward: 'Ward A',
     wasteType: 'Mixed waste',
@@ -85,10 +90,10 @@ export const INITIAL_STOPS: Stop[] = [
     timeLabel: 'Today · 9:50 AM',
     exceptionReason: 'blocked access',
   },
-  { id: '07', name: 'Community bin', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 10:03 AM' },
-  { id: '08', name: 'Market lane', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 10:24 AM' },
-  { id: '09', name: 'Community bin', ward: 'Ward A', wasteType: 'Mixed waste', status: 'pending' },
-  { id: '10', name: 'Residential lane', ward: 'Ward A', wasteType: 'Mixed waste', status: 'pending' },
-  { id: '11', name: 'Ward office', ward: 'Ward B', wasteType: 'Recyclables', status: 'pending' },
-  { id: '12', name: 'River bank', ward: 'Ward B', wasteType: 'Mixed waste', status: 'pending' },
+  { id: '07', latitude: 27.6716, longitude: 85.3323, name: 'Community bin', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 10:03 AM' },
+  { id: '08', latitude: 27.6706, longitude: 85.3335, name: 'Market lane', ward: 'Ward A', wasteType: 'Mixed waste', status: 'collected', timeLabel: 'Today · 10:24 AM' },
+  { id: '09', latitude: 27.6697, longitude: 85.3348, name: 'Community bin', ward: 'Ward A', wasteType: 'Mixed waste', status: 'pending' },
+  { id: '10', latitude: 27.6687, longitude: 85.3362, name: 'Residential lane', ward: 'Ward A', wasteType: 'Mixed waste', status: 'pending' },
+  { id: '11', latitude: 27.6693, longitude: 85.3395, name: 'Ward office', ward: 'Ward B', wasteType: 'Recyclables', status: 'pending' },
+  { id: '12', latitude: 27.6681, longitude: 85.3421, name: 'River bank', ward: 'Ward B', wasteType: 'Mixed waste', status: 'pending' },
 ];

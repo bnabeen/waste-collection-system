@@ -14,6 +14,8 @@ export type SharingState = {
   status: 'off' | 'starting' | 'on' | 'error';
   error?: string;
   lastFix?: { accuracyM: number; at: Date };
+  /** Latest reading good enough to send (accuracy ≤ 30 m), for the collector's own map. */
+  position?: { latitude: number; longitude: number; accuracyM: number };
   sent: number;
   droppedOnPhone: number;
   droppedOnServer: number;
@@ -84,7 +86,14 @@ export function useLocationSharing(active: boolean) {
                 recordedAt: new Date(fix.timestamp).toISOString(),
               },
             ].slice(-MAX_QUEUE);
-            setState((s) => ({ ...s, status: 'on', error: undefined, lastFix: { accuracyM, at: new Date(fix.timestamp) }, waiting: queue.current.length }));
+            setState((s) => ({
+              ...s,
+              status: 'on',
+              error: undefined,
+              lastFix: { accuracyM, at: new Date(fix.timestamp) },
+              position: { latitude: fix.latitude, longitude: fix.longitude, accuracyM },
+              waiting: queue.current.length,
+            }));
           },
           (message) => setState((s) => ({ ...s, error: message })),
         );

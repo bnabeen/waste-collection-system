@@ -11,7 +11,6 @@ export { SelectField, TextField } from './TextField';
 export { FilterChips } from './FilterChips';
 export { Notice } from './Notice';
 export { OptionSheet } from './OptionSheet';
-export { RouteMap } from './RouteMap';
 export { TextLink } from './TextLink';
 export { WeekCalendar } from './WeekCalendar';
 export { PickerField } from './PickerField';
