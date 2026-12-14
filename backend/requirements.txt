@@ -1,0 +1,18 @@
+# SafaiRoute API (FastAPI). Install inside backend/ with:
+#   python -m venv .venv
+#   .venv\Scripts\python -m pip install -r requirements.txt
+fastapi>=0.115
+uvicorn[standard]>=0.32
+sqlalchemy>=2.0.36
+psycopg[binary]>=3.2
+alembic>=1.14
+geoalchemy2>=0.17
+pydantic>=2.10
+pydantic-settings>=2.6
+argon2-cffi>=23.1
+python-multipart>=0.0.20   # photo uploads (multipart/form-data)
+ortools>=9.11              # route optimization (proposal §5.3.3 stage 4)
+httpx>=0.28                # OSRM road distances, when OSRM_URL is set; also the test client
+
+# Tests
+pytest>=8.3
