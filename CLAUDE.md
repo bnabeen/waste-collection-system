@@ -28,8 +28,8 @@ Design documents at the root are the source of truth for planned behaviour, belo
 ### Current implementation status
 
 Real so far: the **auth/accounts slice** (sign-in, resident registration, staff invitations, user administration), **zones and collection locations** (PostGIS; the resident's zone is found from their GPS point at registration) and **citizen requests and reports** (GPS point with accuracy, capture time, photos, waste amount).
-- The backend has the auth, users, service-area, zones, locations and reports modules (report photos are stored in `UPLOAD_DIR`, default `backend/uploads/`). Report verification (V3), priority scoring, fleet, scheduling, routes, notifications and analytics are not built. Zone boundaries are demo rectangles (seed).
-- In the admin portal, sign-in, the invitation-accept page (`/invite/:token`), **Users** and the **collection zones** panel on Settings (`src/zones.tsx`) call the API. The other pages (Overview, Reports, Collections, Routes, Analytics, the rest of Settings) run on demo data that `src/api.ts` keeps in `localStorage`.
+- The backend has the auth, users, service-area, zones, locations and reports modules (report photos are stored in `UPLOAD_DIR`, default `backend/uploads/`). Priority scoring (V4), fleet, scheduling, routes, notifications and analytics are not built. Zone boundaries are demo rectangles (seed).
+- In the admin portal, sign-in, the invitation-accept page (`/invite/:token`), **Users**, **Reports** (`src/reports.tsx`: verify, reject, assign, close) and the **collection zones** panel on Settings (`src/zones.tsx`) call the API. The other pages (Overview, Collections, Routes, Analytics, the rest of Settings) run on demo data that `src/api.ts` keeps in `localStorage`.
 - In the mobile app, sign-in, registration (with "Use my current location" via `expo-location`), sign-out and the resident's reports (Report, My reports, details, Home's recent activity; `src/api/reports.ts`) call the API. Schedules, notifications, routes and stops come from `src/mocks/data.ts` through `src/store/appStore.ts`.
 - Password reset is not implemented anywhere, because it needs SMS or email delivery.
 
@@ -42,7 +42,7 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 docker compose up -d --build                              # Postgres 16 + PostGIS on host port 5433 (not 5432)
 .venv\Scripts\python -m alembic upgrade head
-.venv\Scripts\python -m app.seed                          # Ward A/B/C, zones A1..C2, admin/collector/resident (password = SEED_PASSWORD)
+.venv\Scripts\python -m app.seed                          # Ward A/B/C, zones A1..C2, admin, collectors (Ward A, Ward B), resident (password = SEED_PASSWORD)
 .venv\Scripts\python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 4000   # /health, Swagger UI at /docs
 .venv\Scripts\python -m pytest                            # against the smartwaste_test DB
 .venv\Scripts\python -m pytest tests/test_users.py        # one file
@@ -109,4 +109,4 @@ npx expo install <pkg>      # always use this instead of npm install for new pac
 ## Cross-cutting conventions
 
 - When you add a backend endpoint that a client uses, update the backend README's endpoint table, the client's typed wrapper (`admin-portal/src/http.ts` or `mobile/src/api/`), and for the portal also `admin-portal/tests/mockApi.ts` so the Playwright tests keep passing.
-- Seeded accounts: `admin@safairoute.local`, `collector@safairoute.local`, and `resident@safairoute.local` / `9800000001`. Their password is `SEED_PASSWORD` from `backend/.env`.
+- Seeded accounts: `admin@safairoute.local`, `collector@safairoute.local` (Ward A), `collector-b@safairoute.local` (Ward B), and `resident@safairoute.local` / `9800000001`. Their password is `SEED_PASSWORD` from `backend/.env`.

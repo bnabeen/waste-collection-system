@@ -1,5 +1,5 @@
 """Demo data (backend-foundation.md §12.6): one organization, Ward A/B/C with two collection zones
-each, and one ADMIN, one COLLECTOR and one RESIDENT (with a home location in Zone A1).
+each, and one ADMIN, a COLLECTOR in Ward A and one in Ward B, and one RESIDENT (with a home location in Zone A1).
 
 The zone boundaries are DEMO rectangles around Balkumari, Lalitpur (near the college). Replace them
 with the real ward and zone map of the chosen study area before testing with real data. Passwords come from SEED_PASSWORD in .env (development only).
@@ -32,6 +32,7 @@ RESIDENT_HOME = (27.6750, 85.3340)  # inside Zone A1
 PEOPLE = [
     {"display_name": "Operations admin", "email": "admin@safairoute.local", "phone": None, "role": "ADMIN", "area": None},
     {"display_name": "Team 02 collector", "email": "collector@safairoute.local", "phone": "9800000002", "role": "COLLECTOR", "area": "WARD-A"},
+    {"display_name": "Team 03 collector", "email": "collector-b@safairoute.local", "phone": "9800000003", "role": "COLLECTOR", "area": "WARD-B"},
     {"display_name": "Resident 01", "email": "resident@safairoute.local", "phone": "9800000001", "role": "RESIDENT", "area": "WARD-A"},
 ]
 

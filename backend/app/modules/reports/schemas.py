@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, Field, StringConstraints
 
 from ...lib.geo import LatLng
 from ...schemas import CamelModel, Text, UuidField
@@ -25,3 +25,33 @@ class ReportIn(CamelModel):
     photo_ids: Annotated[list[UuidField("Photo id is not valid.")], Field(max_length=3)] = []
 
 
+
+
+Version = Annotated[int, Field(gt=0, strict=True)]
+Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
+
+
+class VerifyIn(CamelModel):
+    """Accept the report as genuine and rate how urgent it is (1 = can wait, 5 = urgent)."""
+
+    urgency: Annotated[int, Field(ge=1, le=5)]
+    internal_note: Note | None = None
+    expected_version: Version
+
+
+class RejectIn(CamelModel):
+    reason: Text(5, 500, "Tell the citizen why the report was not accepted (at least 5 characters).")
+    internal_note: Note | None = None
+    expected_version: Version
+
+
+class AssignIn(CamelModel):
+    collector_id: UuidField("Select a collector.")
+    internal_note: Note | None = None
+    expected_version: Version
+
+
+class CloseIn(CamelModel):
+    resolution: Text(5, 500, "Tell the citizen what was done (at least 5 characters).")
+    internal_note: Note | None = None
+    expected_version: Version

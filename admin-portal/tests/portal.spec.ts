@@ -23,21 +23,38 @@ test('all seven pages render with local SVGs and no browser errors', async ({ pa
   expect(errors).toEqual([]);
 });
 
-test('reports filter, select, assign, resolve and persist', async ({ page }) => {
+test('reports load from the API and go through verify, assign and close', async ({ page }) => {
   await page.goto('/reports');
-  await page.getByRole('searchbox').fill('overflowing');
-  await page.getByLabel('Filter by ward').selectOption('Ward B');
-  await expect(page.getByRole('button', { name: 'Select R-1041' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Select R-1042' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Select R-1041' }).click();
-  await page.getByRole('button', { name: 'Assign collector', exact: true }).click();
-  await page.getByLabel('Collector team').selectOption('Team 03');
-  await page.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByText('Assigned team 03', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Mark resolved' }).click();
-  await page.reload();
-  await page.getByRole('button', { name: 'Select R-1041' }).click();
-  await expect(page.getByRole('button', { name: 'Resolved', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Select R-0001' })).toBeVisible();
+  await page.getByLabel('Filter by ward').selectOption('Ward A');
+  await expect(page.getByRole('button', { name: 'Select R-0002' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Select R-0001' }).click();
+  await expect(page.getByText('Construction waste dumped beside the canal.')).toBeVisible();
+  await expect(page.getByText('Resident 01 (9800000001)', { exact: false })).toBeVisible();
+  // Assigning comes only after verification.
+  await expect(page.getByRole('button', { name: 'Assign collector' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Verify', exact: true }).click();
+  await page.getByLabel('Urgency').selectOption('4 · High');
+  await page.getByRole('button', { name: 'Verify report' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'R-0001 verified.' })).toBeVisible();
+  await expect(page.getByText('Verified · urgency 4')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Assign collector' }).click();
+  await expect(page.getByLabel('Collector', { exact: true })).toHaveValue('Team 02 collector · 9800000002');
+  await page.getByRole('button', { name: 'Assign', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'R-0001 assigned to Team 02 collector.' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByLabel('What was done').fill('Cleared by Team 02.');
+  await page.getByRole('button', { name: 'Close report' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'R-0001 closed.' })).toBeVisible();
+  // Closed reports leave the default "Open" view, and the history shows every step.
+  await expect(page.getByRole('button', { name: 'Select R-0001' })).toHaveCount(0);
+  await page.getByLabel('Filter by status').selectOption('Closed');
+  await page.getByRole('button', { name: 'Select R-0001' }).click();
+  await expect(page.getByRole('list', { name: 'History' }).getByRole('listitem')).toHaveCount(4);
+  await expect(page.getByText('Resolved: Cleared by Team 02.', { exact: false })).toBeVisible();
   await page.getByRole('searchbox').fill('no matching report');
   await expect(page.getByText('No matching records.', { exact: false })).toBeVisible();
 });

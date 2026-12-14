@@ -111,8 +111,12 @@ email stored lower-case, a password is required for every non-invited account.
 | `POST /report-photos` | Resident | Multipart field `file`: JPEG, PNG or WebP, at most 5 MB (type read from the file's first bytes). Returns `{ photo: { id, url } }`. Unattached photos are deleted after a day. 413 `PHOTO_TOO_LARGE`, 415 `UNSUPPORTED_PHOTO` |
 | `GET /report-photos/{id}` | Uploader; reporter, assigned collector, admin/supervisor of the report's ward | The image file (otherwise 404) |
 | `POST /reports` | Resident (10 per hour) | `category`, `description`, `wasteAmount` (`SMALL`/`MEDIUM`/`LARGE`), `location` `{latitude, longitude, accuracyM}` **or** `useHomeLocation: true`, `capturedAt` (ISO time with zone, not in the future, at most 7 days old), `photoIds` (≤ 3). Zone and ward are found from the point |
-| `GET /reports` | Resident: own; admin/supervisor: own wards | Newest first. `status`, `open=true`, `serviceAreaId`, `limit` ≤ 500. Staff also get the reporter's name and phone |
-| `GET /reports/{id}` | Reporter, assigned collector, admin/supervisor of the ward | Report with `history`; staff also see `internalNote` |
+| `GET /reports` | Resident: own; collector: assigned to them; admin/supervisor: own wards | Newest first. `status`, `open=true`, `serviceAreaId`, `limit` ≤ 500. Staff also get the reporter's name and phone |
+| `GET /reports/{id}` | Reporter, assigned collector, admin/supervisor of the ward | Report with `history`; staff also see `internalNote` and `assignedTo` |
+| `POST /reports/{id}/verify` | Admin; supervisor of the ward | SUBMITTED → VERIFIED with `urgency` 1–5 (priority score input) |
+| `POST /reports/{id}/reject` | Admin; supervisor of the ward | SUBMITTED or VERIFIED → REJECTED; `reason` is shown to the citizen |
+| `POST /reports/{id}/assign` | Admin; supervisor of the ward | VERIFIED or ASSIGNED → ASSIGNED; `collectorId` must be an active collector of the ward (or organization-wide). 422 on `collectorId`, 409 `NO_CHANGE` |
+| `POST /reports/{id}/close` | Admin; supervisor of the ward | VERIFIED or ASSIGNED → CLOSED; `resolution` is shown to the citizen |
 | `GET /users` | Admin; supervisor (own areas) | List with `q`, `role`, `status`, `serviceAreaId`, cursor pagination (`limit` ≤ 100) |
 | `POST /staff-invitations` | Admin | Create an INVITED collector / supervisor / admin and a 72-hour invitation link |
 | `POST /users/{id}/invitations` | Admin | New link for a pending invitation |
@@ -151,7 +155,9 @@ or suspended, access changes and suspension revoke the user's sessions.
 12. **Zone boundaries are demo rectangles.** The real ward and zone map of the study area still has to be drawn (for example traced in QGIS / geojson.io from OpenStreetMap) and loaded through `POST /zones`.
 13. **Report statuses follow the proposal**, not `sysem-design.md` §7.2: the proposal says the municipality will
     "verify, assign, monitor, and close" cases, so the states are SUBMITTED → VERIFIED → ASSIGNED → CLOSED, plus
-    REJECTED. §7.2's Open / In progress / Resolved / Duplicate states are not used.
+    REJECTED. §7.2's Open / In progress / Resolved / Duplicate states are not used. Every action
+    (`verify`, `reject`, `assign`, `close`) takes `expectedVersion` and an optional staff-only `internalNote`;
+    a wrong status gives 409 `INVALID_STATUS`.
 14. **Photo upload is two steps** (`POST /report-photos`, then `photoIds` in `POST /reports`) instead of the
     design's upload-permission flow (§15.2), because photos are stored on the API server's disk, not in object storage.
     No virus scanning or EXIF removal yet; files are private and only served after a permission check.
