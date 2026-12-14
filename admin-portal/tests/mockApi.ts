@@ -23,6 +23,24 @@ export async function mockApi(page: Page) {
     { id: 'c0000000-0000-4000-8000-000000000002', code: 'B1', name: 'Zone B1', serviceArea: areas[1], active: true, version: 1, boundary: rect(85.338, 27.672, 85.346, 27.679) as unknown, areaSqM: 616000, locationCount: 0 },
   ];
   const locations = [{ id: 'd0000000-0000-4000-8000-000000000001', label: 'Home of Resident 01', address: null, latitude: 27.675, longitude: 85.334, zone: { id: zones[0].id, code: 'A1', name: 'Zone A1' }, serviceArea: areas[0], resident: { id: users[2].id, displayName: 'Resident 01' }, active: true, version: 1 }];
+  const report = (n: number, category: string, area: number, zone: number, status: string, urgency: number | null, description: string) => ({
+    id: `e0000000-0000-4000-8000-00000000000${n}`, reference: `R-000${n}`, category, description, wasteAmount: 'MEDIUM', status,
+    location: { latitude: 27.675, longitude: 85.334 + area * 0.008, accuracyM: 9, source: 'GPS' }, serviceArea: areas[area],
+    zone: { id: zones[zone].id, code: zones[zone].code, name: zones[zone].name }, urgency, capturedAt: '2026-12-14T03:00:00Z', createdAt: '2026-12-14T03:01:00Z',
+    verifiedAt: urgency ? '2026-12-14T04:00:00Z' : null, closedAt: null, photos: [], version: 1,
+    reporter: { id: users[2].id, displayName: 'Resident 01', phone: '9800000001' }, assignedTo: null as { id: string; displayName: string } | null,
+    history: [{ type: 'CREATED', status: 'SUBMITTED', message: 'Report received. The municipality will check it.', internalNote: null as string | null, at: '2026-12-14T03:01:00Z' }],
+  });
+  const reports = [
+    report(1, 'ILLEGAL_DUMPING', 0, 0, 'SUBMITTED', null, 'Construction waste dumped beside the canal.'),
+    report(2, 'MISSED_COLLECTION', 1, 1, 'VERIFIED', 3, 'Bins near the temple were not emptied.'),
+  ];
+  const reportSteps: Record<string, { from: string[]; to: string; message: (b: Record<string, string>) => string }> = {
+    verify: { from: ['SUBMITTED'], to: 'VERIFIED', message: () => 'Checked and accepted by the municipality.' },
+    reject: { from: ['SUBMITTED', 'VERIFIED'], to: 'REJECTED', message: b => `Not accepted: ${b.reason}` },
+    assign: { from: ['VERIFIED', 'ASSIGNED'], to: 'ASSIGNED', message: () => 'A collection team has been assigned.' },
+    close: { from: ['VERIFIED', 'ASSIGNED'], to: 'CLOSED', message: b => `Resolved: ${b.resolution}` },
+  };
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
   await page.route('**/api/v1/**', async route => {
@@ -62,6 +80,23 @@ export async function mockApi(page: Page) {
       if (body.boundary !== undefined) target.boundary = body.boundary;
       target.version += 1;
       return json(route, { zone: target });
+    }
+    if (path === '/reports' && req.method() === 'GET') return json(route, { items: reports.map(({ history: _history, ...r }) => r) });
+    const rd = /^\/reports\/([^/]+)$/.exec(path);
+    if (rd) return json(route, { report: reports.find(r => r.id === rd[1]) });
+    const ra = /^\/reports\/([^/]+)\/(verify|reject|assign|close)$/.exec(path);
+    if (ra) {
+      const target = reports.find(r => r.id === ra[1])!;
+      const step = reportSteps[ra[2]];
+      if (body.expectedVersion !== target.version) return json(route, { error: { code: 'VERSION_CONFLICT', message: 'This report was changed by someone else. Reload and try again.' } }, 409);
+      if (!step.from.includes(target.status)) return json(route, { error: { code: 'INVALID_STATUS', message: 'Not allowed in this status.' } }, 409);
+      if (ra[2] === 'verify') { target.urgency = body.urgency; target.verifiedAt = '2026-12-14T05:00:00Z'; }
+      if (ra[2] === 'assign') { const c = users.find(u => u.id === body.collectorId)!; target.assignedTo = { id: c.id, displayName: c.displayName }; }
+      if (ra[2] === 'reject' || ra[2] === 'close') target.closedAt = '2026-12-14T06:00:00Z';
+      target.status = step.to;
+      target.version += 1;
+      target.history.push({ type: ra[2].toUpperCase(), status: step.to, message: step.message(body), internalNote: null, at: '2026-12-14T05:00:00Z' });
+      return json(route, { report: target });
     }
     const m = /^\/users\/([^/]+)\/(access|suspend|reactivate)$/.exec(path);
     if (m) {

@@ -9,7 +9,7 @@ from ...db import get_db
 from ...lib.authz import CurrentUser, assert_any_role
 from . import photos, service
 from .categories import Status
-from .schemas import ReportIn
+from .schemas import AssignIn, CloseIn, RejectIn, ReportIn, VerifyIn
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
@@ -50,3 +50,27 @@ def list_reports(
 def get_report(report_id: uuid.UUID, auth: CurrentUser, db: Db):
     """One report with its status history (staff also see internal notes and the reporter)."""
     return {"report": service.get_report(db, auth, report_id)}
+
+
+@router.post("/reports/{report_id}/verify")
+def verify(report_id: uuid.UUID, body: VerifyIn, request: Request, auth: CurrentUser, db: Db):
+    """SUBMITTED → VERIFIED with an urgency of 1–5 (used by the priority score)."""
+    return {"report": service.verify_report(db, request, auth, report_id, body)}
+
+
+@router.post("/reports/{report_id}/reject")
+def reject(report_id: uuid.UUID, body: RejectIn, request: Request, auth: CurrentUser, db: Db):
+    """SUBMITTED or VERIFIED → REJECTED. The reason is shown to the citizen."""
+    return {"report": service.reject_report(db, request, auth, report_id, body)}
+
+
+@router.post("/reports/{report_id}/assign")
+def assign(report_id: uuid.UUID, body: AssignIn, request: Request, auth: CurrentUser, db: Db):
+    """VERIFIED → ASSIGNED, or reassign to another collector of the ward."""
+    return {"report": service.assign_report(db, request, auth, report_id, body)}
+
+
+@router.post("/reports/{report_id}/close")
+def close(report_id: uuid.UUID, body: CloseIn, request: Request, auth: CurrentUser, db: Db):
+    """VERIFIED or ASSIGNED → CLOSED. The resolution is shown to the citizen."""
+    return {"report": service.close_report(db, request, auth, report_id, body)}

@@ -137,3 +137,40 @@ export const zonesApi = {
   create: (body: { code: string; name: string; serviceAreaId: string; boundary: Boundary }) => api<{ zone: ApiZone }>('/zones', { method: 'POST', body }).then(r => r.zone),
   update: (id: string, body: { name?: string; boundary?: Boundary; active?: boolean; expectedVersion: number }) => api<{ zone: ApiZone }>(`/zones/${id}`, { method: 'PATCH', body }).then(r => r.zone),
 };
+
+// ───────── Citizen reports (mirrors backend/app/modules/reports/service.py `_dto`) ─────────
+
+export type ReportStatus = 'SUBMITTED' | 'VERIFIED' | 'ASSIGNED' | 'CLOSED' | 'REJECTED';
+export type ApiReport = {
+  id: string;
+  reference: string;
+  category: string;
+  description: string;
+  wasteAmount: 'SMALL' | 'MEDIUM' | 'LARGE';
+  status: ReportStatus;
+  location: { latitude: number; longitude: number; accuracyM: number | null; source: 'GPS' | 'HOME' };
+  serviceArea: AreaRef;
+  zone: AreaRef | null;
+  urgency: number | null;
+  capturedAt: string;
+  createdAt: string;
+  verifiedAt: string | null;
+  closedAt: string | null;
+  photos: { id: string; url: string; mimeType: string; sizeBytes: number }[];
+  version: number;
+  reporter?: { id: string; displayName: string; phone: string | null };
+  assignedTo?: { id: string; displayName: string } | null;
+  history?: { type: string; status: ReportStatus; message: string | null; internalNote?: string | null; at: string }[];
+};
+
+type Versioned = { expectedVersion: number; internalNote?: string };
+const reportAction = (id: string, action: string, body: object) => api<{ report: ApiReport }>(`/reports/${id}/${action}`, { method: 'POST', body }).then(r => r.report);
+
+export const reportsApi = {
+  list: () => api<{ items: ApiReport[] }>('/reports?limit=500').then(r => r.items),
+  get: (id: string) => api<{ report: ApiReport }>(`/reports/${id}`).then(r => r.report),
+  verify: (id: string, body: Versioned & { urgency: number }) => reportAction(id, 'verify', body),
+  reject: (id: string, body: Versioned & { reason: string }) => reportAction(id, 'reject', body),
+  assign: (id: string, body: Versioned & { collectorId: string }) => reportAction(id, 'assign', body),
+  close: (id: string, body: Versioned & { resolution: string }) => reportAction(id, 'close', body),
+};

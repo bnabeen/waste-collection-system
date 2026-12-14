@@ -12,18 +12,18 @@ import uuid
 from datetime import timedelta
 
 from fastapi import Request
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from ...errors import AppError, field_error, not_found
+from ...errors import AppError, conflict, field_error, forbidden, not_found
 from ...lib.audit import write_audit
 from ...lib.authz import AuthContext, area_scope, assert_any_role, has_any_role, has_role
 from ...lib.geo import find_zone, point_sql
 from ...lib.request_info import iso, utcnow
-from ...models import CollectionLocation, Report, ReportEvent, ReportPhoto
+from ...models import CollectionLocation, Report, ReportEvent, ReportPhoto, RoleAssignment, User
 from .categories import OPEN_STATUSES
 from .photos import can_view, photo_dto
-from .schemas import ReportIn
+from .schemas import AssignIn, CloseIn, RejectIn, ReportIn, VerifyIn
 
 MAX_REPORTS_PER_HOUR = 10
 CAPTURED_AT_MAX_AGE = timedelta(days=7)
@@ -60,6 +60,7 @@ def _dto(report: Report, lat: float, lng: float, *, staff: bool, history: bool =
         # Contact details are for the service team only (Figma: "Only the service team can see
         # your contact information").
         data["reporter"] = {"id": str(report.reporter.id), "displayName": report.reporter.display_name, "phone": report.reporter.phone}
+        data["assignedTo"] = {"id": str(report.assigned_to.id), "displayName": report.assigned_to.display_name} if report.assigned_to else None
     if history:
         data["history"] = [
             {
@@ -155,7 +156,7 @@ def create_report(db: Session, request: Request, auth: AuthContext, data: Report
 def list_reports(
     db: Session, auth: AuthContext, *, status: str | None, open_only: bool, service_area_id: uuid.UUID | None, limit: int
 ) -> list[dict]:
-    """Staff: reports in their wards. Everyone else: the reports they sent."""
+    """Staff: reports in their wards. Collectors: reports assigned to them. Residents: the reports they sent."""
     staff = has_any_role(auth, ["ADMIN", "SUPERVISOR"])
     query = select(Report).where(Report.organization_id == auth.organization_id).order_by(Report.created_at.desc()).limit(limit)
     if staff:
@@ -164,6 +165,8 @@ def list_reports(
             query = query.where(Report.service_area_id.in_(scope))
         if service_area_id:
             query = query.where(Report.service_area_id == service_area_id)
+    elif has_any_role(auth, ["COLLECTOR"]):
+        query = query.where(Report.assigned_to_id == auth.user_id)
     else:
         query = query.where(Report.reporter_id == auth.user_id)
     if status:
@@ -183,3 +186,122 @@ def get_report(db: Session, auth: AuthContext, report_id: uuid.UUID) -> dict:
     staff = has_role(auth, ["ADMIN", "SUPERVISOR"], report.service_area_id)
     return _dto(report, lat, lng, staff=staff, history=True)
 
+
+
+# ───────── Municipal verification and follow-up (proposal §5.3.1 steps 2 and 6; task T5 / V3) ─────────
+#
+#   SUBMITTED ──verify──▶ VERIFIED ──assign──▶ ASSIGNED ──close──▶ CLOSED
+#       │                    │  └──────────────close──────────────────▲
+#       └──reject──┬─────────┘                (reassign: ASSIGNED ──assign──▶ ASSIGNED)
+#                  ▼
+#               REJECTED
+#
+# Only an admin, or a supervisor of the report's ward, may act. Every step checks `expectedVersion`
+# (someone else may have acted first), writes a history event the citizen can read, an optional
+# staff-only note, and an audit event, all in one transaction.
+
+ALLOWED_FROM = {
+    "verify": ("SUBMITTED",),
+    "reject": ("SUBMITTED", "VERIFIED"),
+    "assign": ("VERIFIED", "ASSIGNED"),
+    "close": ("VERIFIED", "ASSIGNED"),
+}
+NOT_ALLOWED_MESSAGE = {
+    "verify": "Only a newly submitted report can be verified.",
+    "reject": "Only a report that is not yet assigned or closed can be rejected.",
+    "assign": "Verify the report before assigning a collector.",
+    "close": "Verify the report before closing it.",
+}
+
+
+def _load_for_action(db: Session, auth: AuthContext, report_id: uuid.UUID, action: str, expected_version: int) -> Report:
+    report = db.scalar(select(Report).where(Report.id == report_id, Report.organization_id == auth.organization_id))
+    if report is None or not can_view(auth, report):
+        raise not_found("Report not found.")
+    if not has_role(auth, ["ADMIN", "SUPERVISOR"], report.service_area_id):
+        raise forbidden("Only the municipality can change this report.")
+    if report.version != expected_version:
+        raise conflict("This report was changed by someone else. Reload and try again.", "VERSION_CONFLICT")
+    if report.status not in ALLOWED_FROM[action]:
+        raise conflict(NOT_ALLOWED_MESSAGE[action], "INVALID_STATUS")
+    return report
+
+
+def _apply(
+    db: Session, request: Request, auth: AuthContext, report: Report, *, action: str, to_status: str, values: dict,
+    public_message: str, internal_note: str | None, audit: dict,
+) -> dict:
+    from_status = report.status
+    result = db.execute(
+        update(Report)
+        .where(Report.id == report.id, Report.version == report.version)
+        .values(status=to_status, version=Report.version + 1, updated_at=func.now(), **values)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise conflict("This report was changed by someone else. Reload and try again.", "VERSION_CONFLICT")
+    db.add(
+        ReportEvent(
+            report_id=report.id, actor_id=auth.user_id, event_type=action.upper(), from_status=from_status, to_status=to_status,
+            public_message=public_message, internal_note=internal_note or None,
+        )
+    )
+    write_audit(
+        db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action=f"report.{action}", entity_type="report",
+        entity_id=report.id, changes={"from": from_status, "to": to_status, **audit},
+    )
+    db.commit()
+    db.expire_all()
+    return get_report(db, auth, report.id)
+
+
+def verify_report(db: Session, request: Request, auth: AuthContext, report_id: uuid.UUID, data: VerifyIn) -> dict:
+    report = _load_for_action(db, auth, report_id, "verify", data.expected_version)
+    return _apply(
+        db, request, auth, report, action="verify", to_status="VERIFIED",
+        values={"urgency": data.urgency, "verified_at": func.now(), "verified_by_id": auth.user_id},
+        public_message="Checked and accepted by the municipality. It will be added to a collection route.",
+        internal_note=data.internal_note, audit={"urgency": data.urgency},
+    )
+
+
+def reject_report(db: Session, request: Request, auth: AuthContext, report_id: uuid.UUID, data: RejectIn) -> dict:
+    report = _load_for_action(db, auth, report_id, "reject", data.expected_version)
+    return _apply(
+        db, request, auth, report, action="reject", to_status="REJECTED", values={"closed_at": func.now()},
+        public_message=f"Not accepted: {data.reason}", internal_note=data.internal_note, audit={},
+    )
+
+
+def assign_report(db: Session, request: Request, auth: AuthContext, report_id: uuid.UUID, data: AssignIn) -> dict:
+    report = _load_for_action(db, auth, report_id, "assign", data.expected_version)
+    # The collector must be active and work in this ward (or organization-wide).
+    collector = db.scalar(
+        select(User).where(
+            User.id == data.collector_id,
+            User.organization_id == auth.organization_id,
+            User.status == "ACTIVE",
+            exists().where(
+                RoleAssignment.user_id == User.id,
+                RoleAssignment.role == "COLLECTOR",
+                or_(RoleAssignment.service_area_id.is_(None), RoleAssignment.service_area_id == report.service_area_id),
+            ),
+        )
+    )
+    if collector is None:
+        raise field_error("collectorId", "Choose an active collector who works in this ward.")
+    if report.assigned_to_id == collector.id:
+        raise conflict(f"{collector.display_name} is already assigned.", "NO_CHANGE")
+    return _apply(
+        db, request, auth, report, action="assign", to_status="ASSIGNED", values={"assigned_to_id": collector.id},
+        public_message="A collection team has been assigned.", internal_note=data.internal_note,
+        audit={"collector": str(collector.id), "previous": str(report.assigned_to_id) if report.assigned_to_id else None},
+    )
+
+
+def close_report(db: Session, request: Request, auth: AuthContext, report_id: uuid.UUID, data: CloseIn) -> dict:
+    report = _load_for_action(db, auth, report_id, "close", data.expected_version)
+    return _apply(
+        db, request, auth, report, action="close", to_status="CLOSED", values={"closed_at": func.now()},
+        public_message=f"Resolved: {data.resolution}", internal_note=data.internal_note, audit={},
+    )
