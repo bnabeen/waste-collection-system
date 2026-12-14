@@ -3,7 +3,11 @@
 # Mailpit is added later with the notifications module.
 services:
   db:
-    image: postgres:16
+    # PostgreSQL 16 with PostGIS (map and geometry functions), as in the proposal.
+    build:
+      context: ./docker
+      dockerfile: db.Dockerfile
+    image: safairoute-db:16-postgis
     environment:
       POSTGRES_USER: smartwaste
       POSTGRES_PASSWORD: smartwaste_dev

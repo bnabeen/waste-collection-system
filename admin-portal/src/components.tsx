@@ -39,7 +39,7 @@ export function FormDialog({ spec, close, saving }: { spec: ModalSpec; close: ()
   }, []);
   return <dialog ref={ref} aria-labelledby="dialog-title" onKeyDown={event => {
     if (event.key !== 'Tab') return;
-    const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input, select'));
+    const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, textarea'));
     const first = focusable[0], last = focusable.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -48,7 +48,7 @@ export function FormDialog({ spec, close, saving }: { spec: ModalSpec; close: ()
     const values = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
     if (Object.values(values).some(v => !v.trim())) return;
     await spec.submit(Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()])));
-  }}><h2 id="dialog-title">{spec.title}</h2>{spec.fields.map(field => <div className="form-field" key={field.name}><label htmlFor={`field-${field.name}`}>{field.label}</label>{field.options ? <select id={`field-${field.name}`} name={field.name} defaultValue={field.value} required>{field.options.map(option => <option key={option}>{option}</option>)}</select> : <input id={`field-${field.name}`} name={field.name} type={field.type ?? 'text'} defaultValue={field.value} required maxLength={160} onInput={e => e.currentTarget.setCustomValidity(e.currentTarget.value.trim() ? '' : 'Enter a value.')} />}</div>)}<p className="muted">{spec.note ?? 'Demo only · changes are saved in this browser.'}</p><div className="actions"><Button onClick={close} disabled={saving}>Cancel</Button><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : spec.submitLabel ?? 'Save changes'}</Button></div></form></dialog>;
+  }}><h2 id="dialog-title">{spec.title}</h2>{spec.fields.map(field => <div className="form-field" key={field.name}><label htmlFor={`field-${field.name}`}>{field.label}</label>{field.options ? <select id={`field-${field.name}`} name={field.name} defaultValue={field.value} required>{field.options.map(option => <option key={option}>{option}</option>)}</select> : field.type === 'textarea' ? <textarea id={`field-${field.name}`} name={field.name} defaultValue={field.value} required rows={6} maxLength={20000} spellCheck={false} /> : <input id={`field-${field.name}`} name={field.name} type={field.type ?? 'text'} defaultValue={field.value} required maxLength={160} onInput={e => e.currentTarget.setCustomValidity(e.currentTarget.value.trim() ? '' : 'Enter a value.')} />}</div>)}<p className="muted">{spec.note ?? 'Demo only · changes are saved in this browser.'}</p><div className="actions"><Button onClick={close} disabled={saving}>Cancel</Button><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : spec.submitLabel ?? 'Save changes'}</Button></div></form></dialog>;
 }
 
 /** Read-only dialog, e.g. to hand over a staff invitation link. */

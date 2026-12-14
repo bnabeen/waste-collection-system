@@ -1,15 +1,21 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 
-import { authApi, type AreaRef } from '@/api/auth';
+import { authApi, type AreaRef, type LatLng, type ZoneMatch } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import { AppHeader, Button, Notice, PickerField, Screen, TextField, TextLink } from '@/components/ui';
+import { currentPosition, LocationError } from '@/lib/location';
 import { isNepalPhone, required } from '@/lib/validation';
 import { actions } from '@/store/appStore';
 
 type Errors = Partial<Record<'name' | 'phone' | 'ward' | 'password', string>>;
 
-/** Figma "Shared / Create account" (1:66). POST /auth/register creates an active resident account. */
+/**
+ * Figma "Shared / Create account" (1:66). POST /auth/register creates an active resident account.
+ *
+ * Proposal §5.3.1 step 1: the citizen gives their location and the system finds their collection
+ * zone. "Use my current location" sends the GPS point; picking a ward stays as the fallback.
+ */
 export default function CreateAccount() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -20,6 +26,9 @@ export default function CreateAccount() {
   const [loading, setLoading] = useState(false);
   const [areas, setAreas] = useState<AreaRef[]>([]);
   const [areasError, setAreasError] = useState<string>();
+  const [home, setHome] = useState<{ point: LatLng; match: ZoneMatch }>();
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string>();
 
   const fetchAreas = () =>
     authApi
@@ -34,29 +43,64 @@ export default function CreateAccount() {
     fetchAreas();
   }, []);
 
+  async function useMyLocation() {
+    setLocating(true);
+    setLocationError(undefined);
+    try {
+      const fix = await currentPosition();
+      const point = { latitude: fix.latitude, longitude: fix.longitude };
+      const match = await authApi.locate(point);
+      setHome({ point, match });
+      setWard(match.serviceArea.name);
+      setErrors((e) => ({ ...e, ward: undefined }));
+    } catch (e) {
+      setHome(undefined);
+      if (e instanceof LocationError || e instanceof ApiError) setLocationError(e.message);
+      else setLocationError('Could not find your zone. Pick your ward instead.');
+    } finally {
+      setLocating(false);
+    }
+  }
+
+  function pickWard(name: string) {
+    setWard(name);
+    // Choosing a different ward by hand means the GPS point is not the home location.
+    if (home && home.match.serviceArea.name !== name) setHome(undefined);
+  }
+
   async function submit() {
     const next: Errors = {
       name: required(name, 'Enter your full name.'),
       phone: isNepalPhone(phone) ? undefined : 'Enter a 10-digit mobile number starting with 98 or 97.',
-      ward: required(ward, 'Select your service area.'),
+      ward: home ? undefined : required(ward, 'Select your service area or use your current location.'),
       password: password.length >= 8 ? undefined : 'Password must be at least 8 characters.',
     };
     setErrors(next);
     setFormError(undefined);
     if (Object.values(next).some(Boolean)) return;
     const area = areas.find((a) => a.name === ward);
-    if (!area) return;
+    if (!home && !area) return;
 
     setLoading(true);
     try {
-      const user = await authApi.register({ displayName: name.trim(), phone, serviceAreaId: area.id, password });
+      const user = await authApi.register({
+        displayName: name.trim(),
+        phone,
+        password,
+        ...(home ? { location: home.point } : { serviceAreaId: area!.id }),
+      });
       actions.setUser(user);
       router.replace('/resident');
     } catch (e) {
       if (e instanceof ApiError) {
         if (e.code === 'ACCOUNT_EXISTS') setErrors({ phone: e.message });
         else if (e.details.length) {
-          setErrors({ name: e.field('displayName'), phone: e.field('phone'), ward: e.field('serviceAreaId'), password: e.field('password') });
+          setErrors({
+            name: e.field('displayName'),
+            phone: e.field('phone'),
+            ward: e.field('serviceAreaId') ?? e.field('location'),
+            password: e.field('password'),
+          });
         } else setFormError(e.message);
       } else setFormError('Something went wrong. Please try again.');
     } finally {
@@ -78,12 +122,22 @@ export default function CreateAccount() {
         onChangeText={setPhone}
         error={errors.phone}
       />
+      <Button
+        label={home ? 'Update my location' : 'Use my current location'}
+        variant="secondary"
+        loading={locating}
+        onPress={useMyLocation}
+      />
+      {home ? (
+        <Notice tone="info" message={`Your home is in ${home.match.zone.name}, ${home.match.serviceArea.name}.`} />
+      ) : null}
+      {locationError ? <Notice tone="warning" message={locationError} /> : null}
       <PickerField
         label="Address / ward"
-        placeholder={areas.length ? 'Select your service area' : 'Loading service areas…'}
+        placeholder={areas.length ? 'Or select your service area' : 'Loading service areas…'}
         options={areas.map((a) => a.name)}
         value={ward}
-        onChange={setWard}
+        onChange={pickWard}
         error={errors.ward ?? areasError}
       />
       {areasError ? <TextLink label="Retry loading service areas" onPress={fetchAreas} /> : null}

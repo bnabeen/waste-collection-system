@@ -13,6 +13,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from geoalchemy2 import Geometry
 from sqlalchemy import Boolean, CHAR, DateTime, Enum, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -50,8 +51,13 @@ class Organization(Base):
     updated_at: Mapped[datetime] = _updated_at()
 
 
+# GPS coordinates (WGS 84). Spatial indexes are created by the migrations.
+MultiPolygon = Geometry("MULTIPOLYGON", srid=4326, spatial_index=False)
+Point = Geometry("POINT", srid=4326, spatial_index=False)
+
+
 class ServiceArea(Base):
-    """A ward. Zones and collection locations will be added with PostGIS (task T1)."""
+    """A ward. Its boundary is the union of its active zones."""
 
     __tablename__ = "service_areas"
 
@@ -60,7 +66,7 @@ class ServiceArea(Base):
     code: Mapped[str] = mapped_column(String(20))
     name: Mapped[str] = mapped_column(String(80))
     time_zone: Mapped[str] = mapped_column(String(64), default="Asia/Kathmandu")
-    boundary_geojson: Mapped[Any | None] = mapped_column(JSONB)
+    boundary: Mapped[Any | None] = mapped_column(MultiPolygon)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = _created_at()
@@ -161,3 +167,45 @@ class AuditEvent(Base):
     request_id: Mapped[str | None] = mapped_column(String(64))
     ip_address: Mapped[str | None] = mapped_column(String(45))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Zone(Base):
+    """A collection zone inside a ward, with its boundary on the map (proposal §4.1)."""
+
+    __tablename__ = "zones"
+
+    id: Mapped[uuid.UUID] = _id()
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    service_area_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_areas.id"))
+    code: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(80))
+    boundary: Mapped[Any] = mapped_column(MultiPolygon)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+
+    service_area: Mapped[ServiceArea] = relationship(lazy="joined")
+
+
+class CollectionLocation(Base):
+    """A point the collection vehicle serves: a resident's home or a point added by staff."""
+
+    __tablename__ = "collection_locations"
+
+    id: Mapped[uuid.UUID] = _id()
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    service_area_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("service_areas.id"))
+    zone_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("zones.id", ondelete="SET NULL"))
+    resident_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    label: Mapped[str] = mapped_column(String(120))
+    address: Mapped[str | None] = mapped_column(String(255))
+    location: Mapped[Any] = mapped_column(Point)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+
+    service_area: Mapped[ServiceArea] = relationship(lazy="joined")
+    zone: Mapped[Zone | None] = relationship(lazy="joined")
+    resident: Mapped[User | None] = relationship()
