@@ -1,0 +1,7 @@
+# Local only: notes, docs, AI tool settings, report work
+*.md
+.claude/
+skills-lock.json
+diagrams/
+report/
+*.log
