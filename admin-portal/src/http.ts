@@ -170,6 +170,14 @@ export type ApiReport = {
 };
 
 type Versioned = { expectedVersion: number; internalNote?: string };
+/** Mirrors on_report_assigned in backend/app/modules/routing/service.py. */
+export type AssignRouteUpdate = {
+  added: boolean;
+  reason: 'ADDED' | 'ALREADY_ON_ROUTE' | 'NO_LIVE_ROUTE' | 'ROUTE_FULL' | 'NOT_PLANNABLE' | 'NOT_ASSIGNED';
+  message: string | null;
+  route?: { id: string; reference: string };
+  summary?: string;
+};
 const reportAction = (id: string, action: string, body: object) => api<{ report: ApiReport }>(`/reports/${id}/${action}`, { method: 'POST', body }).then(r => r.report);
 
 export const reportsApi = {
@@ -179,7 +187,9 @@ export const reportsApi = {
   verify: (id: string, body: Versioned & { urgency: number }) =>
     api<{ report: ApiReport; routeUpdate: { route: { id: string; reference: string }; summary: string } | null }>(`/reports/${id}/verify`, { method: 'POST', body }),
   reject: (id: string, body: Versioned & { reason: string }) => reportAction(id, 'reject', body),
-  assign: (id: string, body: Versioned & { collectorId: string }) => reportAction(id, 'assign', body),
+  /** Assigning to a collector who is out on a route adds it to that route; `routeUpdate.message` says what happened. */
+  assign: (id: string, body: Versioned & { collectorId: string }) =>
+    api<{ report: ApiReport; routeUpdate: AssignRouteUpdate }>(`/reports/${id}/assign`, { method: 'POST', body }),
   close: (id: string, body: Versioned & { resolution: string }) => reportAction(id, 'close', body),
 };
 
@@ -212,7 +222,10 @@ export type ApiVehicle = {
   version: number;
   createdAt: string;
 };
-export type DriverOption = { id: string; displayName: string; phone: string | null; vehicle: { id: string; registrationNumber: string } | null };
+export type DriverOption = {
+  id: string; displayName: string; phone: string | null; vehicle: { id: string; registrationNumber: string } | null;
+  onRoute: { id: string; reference: string; status: RouteStatus } | null;
+};
 export type VehicleBody = {
   registrationNumber: string; label: string; capacityKg: number; serviceAreaId: string; driverId: string | null; depot: LatLng | null; status: VehicleStatus;
 };
@@ -277,10 +290,54 @@ export const routesApi = {
   demand: (serviceAreaId: string, includeHouseholds: boolean, radiusM: number) =>
     api<DemandPreview>(`/routes/demand?serviceAreaId=${serviceAreaId}&includeHouseholds=${includeHouseholds}&radiusM=${radiusM}`),
   plan: (body: PlanBody) => routeCall('/routes/plan', 'POST', body),
-  publish: (id: string, expectedVersion: number) => routeCall(`/routes/${id}/publish`, 'POST', { expectedVersion }),
+  /** `driverId` hands today's route to another collector of the ward; left out, the truck's own driver gets it. */
+  publish: (id: string, expectedVersion: number, driverId?: string) => routeCall(`/routes/${id}/publish`, 'POST', { expectedVersion, ...(driverId ? { driverId } : {}) }),
   cancel: (id: string, expectedVersion: number) => routeCall(`/routes/${id}/cancel`, 'POST', { expectedVersion }),
   reoptimize: (id: string, expectedVersion: number, includeNewRequests = true) => routeCall(`/routes/${id}/reoptimize`, 'POST', { expectedVersion, includeNewRequests }),
   reorder: (id: string, stopIds: string[], expectedVersion: number) => routeCall(`/routes/${id}/order`, 'PUT', { stopIds, expectedVersion }),
   incident: (id: string, body: IncidentBody) => api<{ incident: ApiIncident; route: ApiRoute }>(`/routes/${id}/incidents`, { method: 'POST', body }),
   resolveIncident: (id: string) => api<{ incident: ApiIncident }>(`/route-incidents/${id}/resolve`, { method: 'POST' }).then(r => r.incident),
+};
+
+// ───────── Notifications (backend app/modules/notifications) ─────────
+
+export interface ApiNotification {
+  id: string; kind: string; title: string; body: string;
+  reportId: string | null; routeId: string | null; createdAt: string; readAt: string | null;
+}
+export interface Inbox { items: ApiNotification[]; unreadCount: number }
+
+export const notificationsApi = {
+  list: (limit = 20) => api<Inbox>(`/notifications?limit=${limit}`),
+  read: (id: string) => api<{ notification: ApiNotification; unreadCount: number }>(`/notifications/${id}/read`, { method: 'POST' }),
+  readAll: () => api<{ unreadCount: number }>('/notifications/read-all', { method: 'POST' }),
+};
+
+// ───────── Pickup schedules (mirrors backend/app/modules/schedules/service.py `_dto`, `_occurrences`) ─────────
+
+export type WasteType = 'MIXED' | 'ORGANIC' | 'RECYCLABLE';
+export type ZoneRef = { id: string; code: string; name: string };
+export type ApiSchedule = {
+  id: string; zone: ZoneRef; serviceArea: AreaRef; wasteType: WasteType; wasteLabel: string; kind: 'WEEKLY' | 'ONE_OFF';
+  weekdays: number[]; startsOn: string; endsOn: string | null; windowStart: string; windowEnd: string; windowLabel: string;
+  summary: string; note: string | null; active: boolean; nextPickup: string | null; cancellations: { date: string; reason: string }[];
+  version: number; createdAt: string;
+};
+export type PickupOccurrence = {
+  date: string; dateLabel: string; scheduleId: string; zone: ZoneRef; serviceArea: AreaRef; wasteType: WasteType; wasteLabel: string;
+  windowStart: string; windowEnd: string; windowLabel: string; note: string | null; cancelled: boolean; cancelReason: string | null;
+};
+export type ScheduleBody = {
+  zoneId: string; wasteType: WasteType; kind: 'WEEKLY' | 'ONE_OFF'; weekdays: number[]; startsOn: string; endsOn: string | null;
+  windowStart: string; windowEnd: string; note: string | null;
+};
+export type SchedulePatch = Partial<Omit<ScheduleBody, 'zoneId' | 'kind'>> & { clearEndsOn?: boolean; active?: boolean; expectedVersion: number };
+
+export const schedulesApi = {
+  list: () => api<{ items: ApiSchedule[] }>('/schedules?includeInactive=true').then(r => r.items),
+  calendar: (days = 7) => api<{ from: string; days: number; items: PickupOccurrence[] }>(`/schedules/calendar?days=${days}`).then(r => r.items),
+  create: (body: ScheduleBody) => api<{ schedule: ApiSchedule }>('/schedules', { method: 'POST', body }).then(r => r.schedule),
+  update: (id: string, body: SchedulePatch) => api<{ schedule: ApiSchedule }>(`/schedules/${id}`, { method: 'PATCH', body }).then(r => r.schedule),
+  cancel: (id: string, date: string, reason: string) => api<{ schedule: ApiSchedule }>(`/schedules/${id}/cancellations`, { method: 'POST', body: { date, reason } }).then(r => r.schedule),
+  restore: (id: string, date: string) => api<{ schedule: ApiSchedule }>(`/schedules/${id}/cancellations/${date}`, { method: 'DELETE' }).then(r => r.schedule),
 };

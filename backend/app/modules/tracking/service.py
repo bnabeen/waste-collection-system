@@ -16,7 +16,8 @@ from ...errors import not_found
 from ...lib.authz import AuthContext, area_scope, assert_any_role
 from ...lib.geo import point_sql
 from ...lib.request_info import iso, utcnow
-from ...models import CollectionLocation, RoleAssignment, User, VehiclePosition
+from ...models import CollectionLocation, Notification, Report, RoleAssignment, Route, RouteStop, User, VehiclePosition
+from ..notifications.service import notify_user
 from . import gps_filter
 from .schemas import PositionsIn
 
@@ -27,6 +28,10 @@ RESIDENT_WINDOW = timedelta(minutes=5)
 ROAD_FACTOR = 1.4
 AVERAGE_SPEED_MPS = 15 / 3.6
 NEAR_M = 200
+# The "collection vehicle is nearby" alert goes out when an accepted fix is this close to a pending stop
+# (straight line), so residents have a few minutes to bring their waste out. Team assumption.
+APPROACH_ALERT_M = 300
+LIVE_ROUTE = ("PUBLISHED", "IN_PROGRESS")
 
 
 def _reading(p: VehiclePosition, lat: float, lng: float) -> gps_filter.Reading:
@@ -56,6 +61,9 @@ def record_positions(db: Session, auth: AuthContext, data: PositionsIn) -> dict:
                 heading_deg=p.heading_deg, recorded_at=p.recorded_at, accepted=reason is None, reject_reason=reason,
             )
         )
+    fixes = [p for p, reason in zip(points, verdicts, strict=True) if reason is None]
+    if fixes:
+        _alert_nearby_residents(db, auth, fixes[-1].latitude, fixes[-1].longitude)
     db.commit()
     accepted = sum(r is None for r in verdicts)
     rejected: dict[str, int] = {}
@@ -63,6 +71,51 @@ def record_positions(db: Session, auth: AuthContext, data: PositionsIn) -> dict:
         if r:
             rejected[r] = rejected.get(r, 0) + 1
     return {"accepted": accepted, "rejected": rejected}
+
+
+def _alert_nearby_residents(db: Session, auth: AuthContext, lat: float, lng: float) -> int:
+    """Vehicle approaching (proposal §4.1, task T18's distance check, in-app for now): when the driver's
+    latest accepted fix is within APPROACH_ALERT_M of a pending stop on their live route, every resident
+    that stop serves (the reporter of each request, the household of each regular-round location) gets
+    one notification for this route. Returns how many were queued (committed by the caller)."""
+    route = db.scalar(select(Route).where(Route.driver_id == auth.user_id, Route.status.in_(LIVE_ROUTE)))
+    if route is None:
+        return 0
+    here = point_sql(lat, lng)
+    near = db.execute(
+        select(RouteStop, func.ST_Distance(func.Geography(RouteStop.location), func.Geography(here)))
+        .where(RouteStop.route_id == route.id, RouteStop.kind == "COLLECT", RouteStop.status == "PENDING",
+               func.ST_DWithin(func.Geography(RouteStop.location), func.Geography(here), APPROACH_ALERT_M))
+    ).all()
+    if not near:
+        return 0
+    already = set(db.scalars(select(Notification.user_id).where(Notification.route_id == route.id, Notification.kind == "VEHICLE_NEAR")).all())
+    queued = 0
+    for stop, distance in near:
+        people: list[tuple[uuid.UUID, uuid.UUID | None]] = []
+        for item in stop.items:
+            if item.report_id:
+                reporter = db.scalar(select(Report.reporter_id).where(Report.id == item.report_id))
+                if reporter:
+                    people.append((reporter, item.report_id))
+            elif item.location_id:
+                resident = db.scalar(select(CollectionLocation.resident_id).where(CollectionLocation.id == item.location_id))
+                if resident:
+                    people.append((resident, None))
+        minutes = max(1, math.ceil(distance * ROAD_FACTOR / AVERAGE_SPEED_MPS / 60))
+        for user_id, report_id in people:
+            if user_id in already:
+                continue
+            already.add(user_id)
+            notify_user(
+                db, organization_id=route.organization_id, user_id=user_id, kind="VEHICLE_NEAR",
+                title="Collection vehicle is nearby",
+                body=f"{route.vehicle.registration_number} is about {round(distance / 10) * 10} m away (about {minutes} min). "
+                     "Please bring your waste out now.",
+                report_id=report_id, route_id=route.id,
+            )
+            queued += 1
+    return queued
 
 
 def _collector_scope(auth: AuthContext):

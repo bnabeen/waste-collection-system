@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { colors, radii, spacing } from '@/theme/theme';
+import { colors, radii, spacing, states } from '@/theme/theme';
 
 import { AppText } from './AppText';
 import { Icon } from './Icon';
@@ -61,5 +61,5 @@ const styles = StyleSheet.create({
   text: { flex: 1, gap: spacing.md },
   thumb: { width: 56, height: 56, borderRadius: radii.input },
   remove: { alignSelf: 'flex-start', minHeight: 24, justifyContent: 'center' },
-  pressed: { opacity: 0.85 },
+  pressed: { opacity: states.pressedOpacity },
 });

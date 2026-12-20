@@ -62,10 +62,10 @@ export function SelectField({ label, value, placeholder, onPress, error }: Selec
         <AppText variant="input" color={value ? colors.text : colors.textMuted} numberOfLines={1} style={styles.flex}>
           {value ?? placeholder}
         </AppText>
-        <Icon name="chevronRight" size={18} />
+        <Icon name="chevronRight" size={18} color={colors.textMuted} />
       </Pressable>
       {error ? (
-        <AppText variant="caption" color={colors.dangerText}>
+        <AppText variant="caption" color={colors.dangerText} accessibilityLiveRegion="polite">
           {error}
         </AppText>
       ) : null}
@@ -80,7 +80,7 @@ const styles = StyleSheet.create({
     minHeight: sizes.inputHeight,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.fieldBorder,
     borderRadius: radii.input,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,

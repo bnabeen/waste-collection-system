@@ -1,7 +1,9 @@
 """Demo data (backend-foundation.md §12.6) for ONE test area: Sundarichowk, Pepsicola (Kathmandu-32).
 
-The test ward has a single collection zone: a circle of 1 km radius around Aksharaa School
-(OpenStreetMap, 27.697516 N, 85.3674499 E). Every other ward and zone in the organization is
+The test ward has two collection zones, each a circle of 1 km radius: P1 around Aksharaa School,
+Pepsicola (OpenStreetMap, 27.697516 N, 85.3674499 E) and K1 around Kathford International College,
+Balkumari (OpenStreetMap way 220258407, 27.6735609 N, 85.3385869 E). The two centres are about
+3.9 km apart, so the circles do not overlap. Every other ward and zone in the organization is
 switched off (active = false, nothing is deleted), and staff and residents who belonged to a
 switched-off ward are moved to the test ward. Seeds one ADMIN, two COLLECTORS and one RESIDENT
 (home inside the circle), and two collection vehicles, one per collector, starting from a test depot
@@ -23,8 +25,11 @@ from .models import CollectionLocation, Organization, RoleAssignment, ServiceAre
 
 ORG_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
 TEST_WARD = ("PEPSICOLA", "Sundarichowk, Pepsicola")
-TEST_ZONE = ("P1", "Sundarichowk test zone")
-CENTRE = (27.697516, 85.3674499)  # Aksharaa School, Pepsicola (OpenStreetMap)
+# (code, name, centre). Both zones belong to the one test ward, so its collectors and trucks serve both.
+TEST_ZONES = [
+    ("P1", "Sundarichowk test zone", (27.697516, 85.3674499)),  # Aksharaa School, Pepsicola (OpenStreetMap)
+    ("K1", "Kathford College test zone, Balkumari", (27.6735609, 85.3385869)),  # Kathford International College (OpenStreetMap)
+]
 RADIUS_M = 1000
 RESIDENT_HOME = (27.697400, 85.367550)  # about 15 m south-east of the school, inside the circle
 PEOPLE = [
@@ -67,17 +72,21 @@ def main() -> None:
         ward.name, ward.active = name, True
         db.flush()
 
-        zone = db.scalar(select(Zone).where(Zone.organization_id == ORG_ID, Zone.code == TEST_ZONE[0]))
-        if zone is None:
-            zone = Zone(organization_id=ORG_ID, service_area_id=ward.id, code=TEST_ZONE[0], name=TEST_ZONE[1], boundary=circle(*CENTRE, RADIUS_M))
-            db.add(zone)
-        zone.active, zone.name, zone.service_area_id = True, TEST_ZONE[1], ward.id
-        zone.boundary = circle(*CENTRE, RADIUS_M)  # kept in step with RADIUS_M on every run
+        zones: list[Zone] = []
+        for zone_code, zone_name, centre in TEST_ZONES:
+            z = db.scalar(select(Zone).where(Zone.organization_id == ORG_ID, Zone.code == zone_code))
+            if z is None:
+                z = Zone(organization_id=ORG_ID, service_area_id=ward.id, code=zone_code, name=zone_name, boundary=circle(*centre, RADIUS_M))
+                db.add(z)
+            z.active, z.name, z.service_area_id = True, zone_name, ward.id
+            z.boundary = circle(*centre, RADIUS_M)  # kept in step with RADIUS_M on every run
+            zones.append(z)
         db.flush()
+        zone = zones[0]  # the resident's home zone
 
         # Only the test area is used: switch every other ward and zone off (kept, not deleted).
         others = select(ServiceArea.id).where(ServiceArea.organization_id == ORG_ID, ServiceArea.id != ward.id)
-        db.execute(update(Zone).where(Zone.organization_id == ORG_ID, Zone.id != zone.id).values(active=False))
+        db.execute(update(Zone).where(Zone.organization_id == ORG_ID, Zone.id.notin_([z.id for z in zones])).values(active=False))
         db.execute(update(ServiceArea).where(ServiceArea.id.in_(others)).values(active=False))
         db.execute(update(RoleAssignment).where(RoleAssignment.service_area_id.in_(others)).values(service_area_id=ward.id))
         refresh_ward_boundary(db, ward.id)
@@ -127,7 +136,7 @@ def main() -> None:
         # Vehicles of switched-off wards follow their staff to the test ward.
         db.execute(update(Vehicle).where(Vehicle.organization_id == ORG_ID, Vehicle.service_area_id != ward.id).values(service_area_id=ward.id))
         db.commit()
-    print(f"Seeded the test area {TEST_WARD[1]} (zone {TEST_ZONE[0]}, {RADIUS_M} m around Aksharaa School); other wards switched off; {len(PEOPLE)} accounts, {len(VEHICLES)} vehicles.")
+    print(f"Seeded the test area {TEST_WARD[1]} (zones {', '.join(z[0] for z in TEST_ZONES)}, {RADIUS_M} m circles around Aksharaa School and Kathford College); other wards switched off; {len(PEOPLE)} accounts, {len(VEHICLES)} vehicles.")
 
 
 if __name__ == "__main__":

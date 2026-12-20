@@ -1,9 +1,10 @@
 import { Modal, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { colors, radii, sizes, spacing } from '@/theme/theme';
+import { colors, radii, sizes, spacing, states } from '@/theme/theme';
 
 import { AppText } from './AppText';
+import { Button } from './Button';
 
 type Props = {
   visible: boolean;
@@ -44,6 +45,8 @@ export function OptionSheet({ visible, title, options, value, onSelect, onClose 
               );
             })}
           </ScrollView>
+          {/* A visible way out: tapping the dimmed area also closes it, but that is not obvious to everyone. */}
+          <Button label="Cancel" variant="secondary" onPress={onClose} />
         </Pressable>
       </Pressable>
     </Modal>
@@ -74,5 +77,5 @@ const styles = StyleSheet.create({
     borderRadius: radii.input,
   },
   selected: { borderColor: colors.primary, backgroundColor: colors.successBg },
-  pressed: { opacity: 0.85 },
+  pressed: { opacity: states.pressedOpacity },
 });

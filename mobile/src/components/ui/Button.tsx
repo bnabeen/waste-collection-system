@@ -1,6 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, type PressableProps } from 'react-native';
 
-import { colors, radii, sizes } from '@/theme/theme';
+import { colors, radii, sizes, spacing, states } from '@/theme/theme';
 
 import { AppText } from './AppText';
 
@@ -31,7 +31,7 @@ export function Button({ label, variant = 'primary', loading = false, disabled, 
       {loading ? (
         <ActivityIndicator color={isPrimary ? colors.onPrimary : colors.primary} />
       ) : (
-        <AppText variant="button" color={isPrimary ? colors.onPrimary : colors.primary} numberOfLines={1}>
+        <AppText variant="button" color={isPrimary ? colors.onPrimary : colors.primary} style={styles.label}>
           {label}
         </AppText>
       )}
@@ -42,7 +42,9 @@ export function Button({ label, variant = 'primary', loading = false, disabled, 
 const styles = StyleSheet.create({
   base: {
     alignSelf: 'stretch',
-    height: sizes.buttonHeight,
+    // minHeight, not height: with large system text the label wraps instead of being cut off.
+    minHeight: sizes.buttonHeight,
+    paddingVertical: spacing.sm,
     borderRadius: radii.button,
     alignItems: 'center',
     justifyContent: 'center',
@@ -50,6 +52,7 @@ const styles = StyleSheet.create({
   },
   primary: { backgroundColor: colors.primary },
   secondary: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  pressed: { opacity: 0.85 },
-  disabled: { opacity: 0.5 },
+  pressed: { opacity: states.pressedOpacity },
+  disabled: { opacity: states.disabledOpacity },
+  label: { textAlign: 'center' },
 });
