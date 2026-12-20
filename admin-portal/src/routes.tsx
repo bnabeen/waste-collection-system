@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Button, Card, DataTable, FormDialog, type Column, type ModalSpec } from './components';
 import { GoogleMap, type LngLat, type MapShape } from './googleMap';
 import {
   ApiError, errorText, fleetApi, routesApi, usersApi,
-  type ApiRoute, type ApiStop, type ApiVehicle, type AreaRef, type DemandPreview, type IncidentBody, type LatLng, type RouteStatus, type RouteSummary,
+  type ApiRoute, type ApiStop, type ApiVehicle, type AreaRef, type DemandPreview, type DriverOption, type IncidentBody, type LatLng, type RouteStatus, type RouteSummary,
 } from './http';
 import { CATEGORY_LABEL } from './reports';
+import { VEHICLE_STATUS } from './fleet';
 
 const POLL_MS = 10_000;
 export const ROUTE_STATUS: Record<RouteStatus, string> = {
@@ -34,25 +36,37 @@ export function parseLatLng(text: string): LatLng {
   return { latitude, longitude };
 }
 
-type Row = { id: string; reference: string; vehicle: string; driver: string; status: string; progress: string; distance: string; revision: string; created: string };
+type Row = { id: string; reference: string; vehicle: string; driver: string; status: string; rawStatus: RouteStatus; progress: string; distance: string; revision: string; created: string };
+const routePill = (s: RouteStatus) => s === 'PROPOSED' ? 'pill-attention' : s === 'PUBLISHED' || s === 'IN_PROGRESS' || s === 'COMPLETED' ? 'pill-go' : s === 'CANCELLED' ? 'pill-danger' : '';
 const columns: Column<Row>[] = [
-  { label: 'Route', key: 'reference', width: 90 }, { label: 'Vehicle', key: 'vehicle', width: 130 }, { label: 'Driver', key: 'driver', width: 140 },
-  { label: 'Status', key: 'status', width: 140 }, { label: 'Stops done', key: 'progress', width: 100 }, { label: 'Distance', key: 'distance', width: 90 },
-  { label: 'Revision', key: 'revision', width: 80 }, { label: 'Created', key: 'created', width: 120 },
+  { label: 'Route', key: 'reference' }, { label: 'Vehicle', key: 'vehicle' }, { label: 'Driver', key: 'driver' },
+  { label: 'Status', key: 'status', render: r => <span className={`pill ${routePill(r.rawStatus)}`}>{r.status}</span> },
+  { label: 'Stops done', key: 'progress' }, { label: 'Distance', key: 'distance' },
+  { label: 'Version', key: 'revision' }, { label: 'Created', key: 'created' },
 ];
 
 /**
  * Collection routes (proposal §5.3.1 steps 3–6, §5.3.3 steps 3–5): see what is waiting, generate an
  * optimized route for a vehicle, review and publish it, follow it live, and re-plan when something happens.
  */
+type Tab = 'send' | 'plan' | 'all';
+
 export function RoutesPanel({ notify, vehiclesVersion }: { notify: (text: string) => void; vehiclesVersion: number }) {
   const [routes, setRoutes] = useState<RouteSummary[] | null>(null);
   const [vehicles, setVehicles] = useState<ApiVehicle[]>([]);
   const [areas, setAreas] = useState<AreaRef[]>([]);
   const [loadError, setLoadError] = useState('');
   const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get('route') ?? '');
+  const linked = new URLSearchParams(useLocation().search).get('route');
+  useEffect(() => { if (linked) setSelected(linked); }, [linked]);
   const [route, setRoute] = useState<ApiRoute | null>(null);
   const [filter, setFilter] = useState<'' | 'LIVE' | RouteStatus>('');
+  const [drivers, setDrivers] = useState<Record<string, DriverOption[]>>({});
+  const params = useRef(new URLSearchParams(window.location.search));
+  const sendFirst = useRef(params.current.get('step') === 'send');
+  // Three tabs, one job each. Which one opens: a linked route → All routes; "send" from Home or any waiting proposal → Send; else Plan.
+  const [tab, setTab] = useState<Tab | null>(() => params.current.get('route') ? 'all' : sendFirst.current ? 'send' : null);
+  const detailRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -63,7 +77,8 @@ export function RoutesPanel({ notify, vehiclesVersion }: { notify: (text: string
   useEffect(() => { load(); usersApi.serviceAreas().then(setAreas).catch(() => setAreas([])); }, [load, vehiclesVersion]);
   useEffect(() => { const t = setInterval(load, POLL_MS); return () => clearInterval(t); }, [load]);
 
-  const current = selected || routes?.find(r => live(r.status))?.id || routes?.[0]?.id || '';
+  const proposals = useMemo(() => (routes ?? []).filter(r => r.status === 'PROPOSED'), [routes]);
+  const current = selected || (sendFirst.current ? proposals[0]?.id : '') || routes?.find(r => live(r.status))?.id || routes?.[0]?.id || '';
   const summary = routes?.find(r => r.id === current);
   useEffect(() => {
     if (!current) { setRoute(null); return; }
@@ -72,33 +87,63 @@ export function RoutesPanel({ notify, vehiclesVersion }: { notify: (text: string
     return () => { cancelled = true; };
   }, [current, summary?.version, summary?.progress.completed]);
 
+  // Collectors who can drive in each ward that has a proposal (or the open route), refreshed when any route changes.
+  const routesKey = routes?.map(r => `${r.id}:${r.version}`).join() ?? '';
+  const wards = useMemo(() => [...new Set([...proposals.map(r => r.serviceArea.id), ...(summary ? [summary.serviceArea.id] : [])])].sort().join(), [proposals, summary]);
+  useEffect(() => {
+    if (!wards) return;
+    let cancelled = false;
+    Promise.all(wards.split(',').map(w => fleetApi.drivers(w).then(d => [w, d] as const).catch(() => [w, [] as DriverOption[]] as const)))
+      .then(list => { if (!cancelled) setDrivers(Object.fromEntries(list)); });
+    return () => { cancelled = true; };
+  }, [wards, routesKey]);
+
   const shown = useMemo(() => (routes ?? []).filter(r => !filter || (filter === 'LIVE' ? live(r.status) : r.status === filter)), [routes, filter]);
   const rows = useMemo<Row[]>(() => shown.map(r => ({
-    id: r.id, reference: r.reference, vehicle: r.vehicle.registrationNumber, driver: r.driver.displayName, status: ROUTE_STATUS[r.status],
+    id: r.id, reference: r.reference, vehicle: r.vehicle.registrationNumber, driver: r.driver.displayName, status: ROUTE_STATUS[r.status], rawStatus: r.status,
     progress: `${r.progress.completed + r.progress.skipped} / ${r.progress.total}`, distance: km(r.plannedDistanceM), revision: String(r.revision), created: dayTime(r.createdAt),
   })), [shown]);
 
   const opened = (r: ApiRoute) => { setSelected(r.id); setRoute(r); load(); };
+  const planned = (r: ApiRoute) => { opened(r); setTab('send'); };
+  const review = (id: string) => { setSelected(id); requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
 
   if (loadError && !routes) return <Card><p role="alert">{loadError}</p><Button onClick={load}>Retry</Button></Card>;
   if (!routes) return <p role="status">Loading routes…</p>;
+  const active: Tab = tab ?? (proposals.length ? 'send' : 'plan');
+  const liveCount = routes.filter(r => live(r.status)).length;
+  const tabs: { key: Tab; label: string; badge?: number }[] = [
+    { key: 'send', label: 'Send to driver', badge: proposals.length },
+    { key: 'plan', label: 'Plan a route' },
+    { key: 'all', label: 'All routes', badge: liveCount || undefined },
+  ];
+  const showDetail = active !== 'plan' && route && route.id === current && (active === 'all' || route.status === 'PROPOSED' || route.id === selected);
   return <>
-    <PlanCard areas={areas} vehicles={vehicles} notify={notify} onPlanned={opened} routesKey={routes.map(r => `${r.id}:${r.version}`).join()} />
-    <Card className="routes-panel">
-      <div className="panel-head"><h2>Collection routes</h2>
-        <select aria-label="Filter routes" value={filter} onChange={e => setFilter(e.target.value as typeof filter)}><option value="">All routes</option><option value="LIVE">Live now</option>{(Object.keys(ROUTE_STATUS) as RouteStatus[]).map(s => <option key={s} value={s}>{ROUTE_STATUS[s]}</option>)}</select>
-      </div>
-      {routes.length ? <DataTable label="Collection routes" columns={columns} rows={rows} selected={current} onSelect={r => setSelected(r.id)} rowLabel={r => `route ${r.reference}`} />
-        : <p>No routes yet. Generate one above.</p>}
-    </Card>
-    {route && route.id === current && <RouteDetail route={route} notify={notify} onChange={opened} />}
+    <div className="tabs" role="tablist" aria-label="Route sections">
+      {tabs.map(t => <button key={t.key} type="button" role="tab" id={`tab-${t.key}`} aria-controls={`panel-${t.key}`} aria-selected={active === t.key} className={active === t.key ? 'tab is-active' : 'tab'} onClick={() => setTab(t.key)}>
+        {t.label}{t.badge ? <span className={`tab-badge${t.key === 'send' ? ' is-waiting' : ''}`} aria-label={t.key === 'send' ? `${t.badge} waiting` : `${t.badge} on the road`}>{t.badge}</span> : null}
+      </button>)}
+    </div>
+    <div role="tabpanel" id={`panel-${active}`} aria-labelledby={`tab-${active}`} className="tab-panel">
+      {active === 'send' && <SendCard proposals={proposals} vehicles={vehicles} drivers={drivers} current={current} notify={notify} onReview={review} onChange={opened} onPlan={() => setTab('plan')} />}
+      {active === 'plan' && <PlanCard areas={areas} vehicles={vehicles} notify={notify} onPlanned={planned} routesKey={routesKey} onVehicleChanged={load} />}
+      {active === 'all' && <Card className="routes-panel">
+        <div className="panel-head"><h2>Collection routes</h2>
+          <select aria-label="Filter routes" value={filter} onChange={e => setFilter(e.target.value as typeof filter)}><option value="">All routes</option><option value="LIVE">Live now</option>{(Object.keys(ROUTE_STATUS) as RouteStatus[]).map(s => <option key={s} value={s}>{ROUTE_STATUS[s]}</option>)}</select>
+        </div>
+        {routes.length ? <DataTable label="Collection routes" columns={columns} rows={rows} selected={current} onSelect={r => setSelected(r.id)} rowLabel={r => `route ${r.reference}`} />
+          : <p>No routes yet. Make one in “Plan a route”.</p>}
+      </Card>}
+      <div ref={detailRef} className="scroll-anchor" />
+      {showDetail && <RouteDetail route={route} vehicles={vehicles} drivers={drivers[route.serviceArea.id] ?? []} notify={notify} onChange={opened} />}
+    </div>
   </>;
 }
 
 // ───────── Plan a route (stages 3 and 4) ─────────
 
 /** `routesKey` changes whenever a route changes, which can release or reserve waiting demand. */
-function PlanCard({ areas, vehicles, notify, onPlanned, routesKey }: { areas: AreaRef[]; vehicles: ApiVehicle[]; notify: (t: string) => void; onPlanned: (r: ApiRoute) => void; routesKey: string }) {
+function PlanCard({ areas, vehicles, notify, onPlanned, routesKey, onVehicleChanged }: { areas: AreaRef[]; vehicles: ApiVehicle[]; notify: (t: string) => void; onPlanned: (r: ApiRoute) => void; routesKey: string; onVehicleChanged: () => void }) {
   const [areaId, setAreaId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
   const [households, setHouseholds] = useState(true);
@@ -132,8 +177,18 @@ function PlanCard({ areas, vehicles, notify, onPlanned, routesKey }: { areas: Ar
     setBusy(true);
     try {
       const r = await routesApi.plan({ serviceAreaId: ward, vehicleId: vehicle.id, includeHouseholds: households, clusterRadiusM: radius, shiftEnd: new Date(Date.now() + hours * 3600_000).toISOString() });
-      notify(`${r.reference} proposed: ${r.stops.length} stops, ${km(r.plannedDistanceM)}${r.unassignedCount ? `, ${r.unassignedCount} left for later` : ''}. Review it, then publish.`);
+      notify(`${r.reference} planned: ${r.stops.length} stops, ${km(r.plannedDistanceM)}${r.unassignedCount ? `, ${r.unassignedCount} left for later` : ''}. Check it below, choose the driver and press Send.`);
       onPlanned(r);
+    } catch (e) { notify(errorText(e)); } finally { setBusy(false); }
+  }
+
+  async function makeAvailable() {
+    if (!vehicle) return;
+    setBusy(true);
+    try {
+      await fleetApi.update(vehicle.id, { status: 'AVAILABLE', expectedVersion: vehicle.version });
+      notify(`Truck ${vehicle.registrationNumber} is available again.`);
+      onVehicleChanged();
     } catch (e) { notify(errorText(e)); } finally { setBusy(false); }
   }
 
@@ -141,17 +196,20 @@ function PlanCard({ areas, vehicles, notify, onPlanned, routesKey }: { areas: Ar
   const blocked = vehicle && (vehicle.status !== 'AVAILABLE' || vehicle.onRoute || !vehicle.driver);
   return <Card className="routes-panel">
     <h2>Plan a route</h2>
-    <p>Verified requests are grouped into collection points (stage 3), then ordered for one vehicle from where it is now with Google OR-Tools, within its capacity and shift (stage 4). The plan is a proposal until you publish it.</p>
-    <div className="toolbar">
-      <select aria-label="Ward" value={ward} onChange={e => { setAreaId(e.target.value); setVehicleId(''); }}>{areas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-      <select aria-label="Vehicle" value={vehicle?.id ?? ''} onChange={e => setVehicleId(e.target.value)}>{!usable.length && <option value="">No vehicles in this ward</option>}{usable.map(v => <option key={v.id} value={v.id}>{v.registrationNumber} · {v.capacityKg} kg{v.driver ? ` · ${v.driver.displayName}` : ' · no driver'}{v.onRoute ? ` · on ${v.onRoute.reference}` : ''}{v.status !== 'AVAILABLE' ? ' · unavailable' : ''}</option>)}</select>
-      <select aria-label="Shift length" value={hours} onChange={e => setHours(Number(e.target.value))}>{[2, 4, 6, 8, 10].map(h => <option key={h} value={h}>{h} h shift</option>)}</select>
-      <select aria-label="Grouping radius" value={radius} onChange={e => setRadius(Number(e.target.value))}>{[30, 50, 75, 100, 150].map(r => <option key={r} value={r}>Group within {r} m</option>)}</select>
-      <label className="toggle"><input type="checkbox" checked={households} onChange={e => setHouseholds(e.target.checked)} /> Include households (regular round)</label>
-      <Button primary disabled={busy || !vehicle || !!blocked} onClick={plan}>{busy ? 'Optimizing…' : 'Generate route'}</Button>
+    <p>Pick a ward and a truck, then press Generate route. SafaiRoute puts the checked reports in the best order for that truck. Nothing reaches a driver until you choose who drives it and press Send.</p>
+    <details className="how"><summary>How the route is worked out</summary><p>Reports close to each other are grouped into one collection point (stage 3). The points are then ordered with Google OR-Tools from where the truck is now, so it stays within its load capacity and shift length (stage 4). Higher-priority reports are picked first when not everything fits.</p></details>
+    <div className="plan-toolbar">
+      <label><span>Ward</span><select aria-label="Ward" value={ward} onChange={e => { setAreaId(e.target.value); setVehicleId(''); }}>{areas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+      <label><span>Truck</span><select aria-label="Vehicle" value={vehicle?.id ?? ''} onChange={e => setVehicleId(e.target.value)}>{!usable.length && <option value="">No vehicles in this ward</option>}{usable.map(v => <option key={v.id} value={v.id}>{v.registrationNumber} · {v.capacityKg} kg{v.driver ? ` · ${v.driver.displayName}` : ' · no driver'}{v.onRoute ? ` · on ${v.onRoute.reference}` : ''}{v.status !== 'AVAILABLE' ? ` · truck ${VEHICLE_STATUS[v.status].toLowerCase()}` : ''}</option>)}</select></label>
+      <label><span>Working time</span><select aria-label="Shift length" value={hours} onChange={e => setHours(Number(e.target.value))}>{[2, 4, 6, 8, 10].map(h => <option key={h} value={h}>{h} hours</option>)}</select></label>
+      <label><span>Group stops</span><select aria-label="Grouping radius" value={radius} onChange={e => setRadius(Number(e.target.value))}>{[30, 50, 75, 100, 150].map(r => <option key={r} value={r}>within {r} m</option>)}</select></label>
+      <Button primary disabled={busy || !vehicle || !!blocked} onClick={plan}>{busy ? 'Working out the order…' : 'Generate route'}</Button>
     </div>
-    {blocked && <p role="note">{vehicle?.onRoute ? `${vehicle.registrationNumber} is already on ${vehicle.onRoute.reference}.` : !vehicle?.driver ? `${vehicle?.registrationNumber} has no driver. Edit the vehicle below.` : `${vehicle?.registrationNumber} is not available.`}</p>}
-    {demand && <p>{requests.length} verified request{requests.length === 1 ? '' : 's'} waiting{households ? ` and ${demand.demands.length - requests.length} household${demand.demands.length - requests.length === 1 ? '' : 's'}` : ''}, grouped into {demand.clusters.length} collection point{demand.clusters.length === 1 ? '' : 's'}{demand.blockages.length ? ` · ${demand.blockages.length} road blockage${demand.blockages.length === 1 ? '' : 's'} open` : ''}.</p>}
+    <div className="plan-extra">
+      <label className="toggle"><input type="checkbox" checked={households} onChange={e => setHouseholds(e.target.checked)} /> Also collect from every home (regular round)</label>
+      {demand && <p className="muted">{requests.length} verified request{requests.length === 1 ? '' : 's'} waiting{households ? ` and ${demand.demands.length - requests.length} household${demand.demands.length - requests.length === 1 ? '' : 's'}` : ''}, grouped into {demand.clusters.length} collection point{demand.clusters.length === 1 ? '' : 's'}{demand.blockages.length ? ` · ${demand.blockages.length} road blockage${demand.blockages.length === 1 ? '' : 's'} open` : ''}.</p>}
+    </div>
+    {blocked && <p role="note">{vehicle?.onRoute ? `${vehicle.registrationNumber} is already on ${vehicle.onRoute.reference}.` : !vehicle?.driver ? `${vehicle?.registrationNumber} has no driver. Give it one on the Live trucks page (All trucks).` : <>Truck {vehicle?.registrationNumber} is marked “{VEHICLE_STATUS[vehicle!.status].toLowerCase()}”, so no route can be made for it. Its driver{vehicle?.driver ? ` (${vehicle.driver.displayName})` : ''} is not the problem. <Button disabled={busy} onClick={makeAvailable}>Mark the truck available</Button></>}</p>}
     <GoogleMap className="route-map" height={360} fit={fit} shapes={shapes} label={`Waiting demand: ${demand?.demands.length ?? 0} points in ${demand?.clusters.length ?? 0} collection points.`} />
     <div className="track-legend"><span className="dot" style={{ background: '#a3271b' }} />Priority 50+ <span className="dot" style={{ background: '#e6a23c' }} />20–50 <span className="dot" style={{ background: '#176b47' }} />below 20 <span className="dot" style={{ background: '#50675c' }} />Household <span className="dot" style={{ background: '#5b3fa3' }} />Depot</div>
   </Card>;
@@ -159,7 +217,7 @@ function PlanCard({ areas, vehicles, notify, onPlanned, routesKey }: { areas: Ar
 
 // ───────── One route ─────────
 
-function RouteDetail({ route, notify, onChange }: { route: ApiRoute; notify: (t: string) => void; onChange: (r: ApiRoute) => void }) {
+function RouteDetail({ route, vehicles, drivers, notify, onChange }: { route: ApiRoute; vehicles: ApiVehicle[]; drivers: DriverOption[]; notify: (t: string) => void; onChange: (r: ApiRoute) => void }) {
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<ModalSpec | null>(null);
   const [order, setOrder] = useState<string[] | null>(null);
@@ -212,7 +270,7 @@ function RouteDetail({ route, notify, onChange }: { route: ApiRoute; notify: (t:
     for (const [n, u] of (latest?.unassigned ?? []).entries()) out.push({ kind: 'dot', id: `left-${n}`, at: ll(u.location), color: '#ffffff', size: 12, label: 'Left out', labelColor: '#a3271b', title: `${u.label}: ${u.reason}` });
     if (latest) out.push({ kind: 'dot', id: 'start', at: ll(latest.start), color: '#5b3fa3', size: 12, label: `Start (${latest.start.source.toLowerCase().replace('_', ' ')})`, labelColor: '#5b3fa3' });
     for (const s of route.stops) out.push({ kind: 'dot', id: s.id, at: ll(s.location), color: s.kind === 'UNLOAD' ? '#5b3fa3' : STOP_COLOUR[s.status], size: 16, label: String(s.sequence), title: `${s.sequence}. ${s.label} · ${STOP_STATUS[s.status]} · ETA ${time(s.plannedArrival)}` });
-    if (route.vehiclePosition) out.push({ kind: 'dot', id: 'vehicle', at: ll(route.vehiclePosition), color: '#e6a23c', size: 20, label: route.vehicle.registrationNumber, title: `Vehicle at ${time(route.vehiclePosition.recordedAt)}` });
+    if (route.vehiclePosition) out.push({ kind: 'dot', id: 'vehicle', at: ll(route.vehiclePosition), color: '#e6a23c', icon: 'truck', label: route.vehicle.registrationNumber, title: `Vehicle at ${time(route.vehiclePosition.recordedAt)}` });
     return out;
   }, [route, latest]);
   const fit = useMemo<LngLat[]>(() => [...route.stops.map(s => ll(s.location)), ...(latest ? [ll(latest.start)] : []), ...(route.vehiclePosition ? [ll(route.vehiclePosition)] : [])], [route, latest]);
@@ -221,21 +279,33 @@ function RouteDetail({ route, notify, onChange }: { route: ApiRoute; notify: (t:
   const ordered = editing ? [...route.stops.filter(s => s.status !== 'PENDING'), ...order.map(id => pending.find(s => s.id === id)!)] : route.stops;
   const move = (id: string, by: number) => setOrder(o => { const list = [...(o ?? [])]; const i = list.indexOf(id); const j = i + by; if (j < 0 || j >= list.length) return list; [list[i], list[j]] = [list[j], list[i]]; return list; });
 
+  const send = (driverId: string) => act(() => routesApi.publish(route.id, route.version, driverId), r => `${r.reference} sent to ${r.driver.displayName}. It is in their SafaiRoute app now.`);
+
   return <Card className="detail route-detail">
     <h2>{route.reference} · {ROUTE_STATUS[route.status]}</h2>
+    <RouteSteps status={route.status} />
+    <p className="next-step" role="note"><strong>{NEXT_STEP[route.status].title}</strong> {NEXT_STEP[route.status].text(route.driver.displayName)}</p>
     <p>{route.vehicle.registrationNumber} ({route.vehicle.capacityKg} kg) · driver {route.driver.displayName} · {route.serviceArea.name} · shift {dayTime(route.shiftStart)}–{time(route.shiftEnd)} · revision {route.revision}</p>
     <p>{route.progress.completed} collected, {route.progress.skipped} skipped, {route.progress.pending} to do · planned {km(route.plannedDistanceM)}{latest ? ` · ${latest.distanceSource === 'OSRM' ? 'road distances from OSRM' : 'estimated distances (no road-routing service configured)'}` : ''}{route.settings.endedBy === 'VEHICLE_BREAKDOWN' ? ' · ended by a vehicle breakdown' : ''}</p>
-    {editable && !editing && <div className="actions">
-      {route.status === 'PROPOSED' && <Button primary disabled={busy} onClick={() => act(() => routesApi.publish(route.id, route.version), r => `${r.reference} sent to ${r.driver.displayName}.`)}>Publish to driver</Button>}
-      {live(route.status) && <>
+    {route.status === 'PROPOSED' && !editing && <div className="send-box" role="group" aria-label={`Send ${route.reference} to a driver`}>
+      <SendControls route={route} drivers={drivers} busy={busy} blocked={!!sendBlocker(route, vehicles)} onSend={send} />
+      {sendBlocker(route, vehicles) && <p className="send-blocker">{sendBlocker(route, vehicles)}</p>}
+    </div>}
+    {live(route.status) && !editing && <div className="action-group" role="group" aria-label="Something went wrong on the road">
+      <span className="action-label">Something went wrong on the road?</span>
+      <div className="actions">
         <Button disabled={busy} onClick={() => problem('ROAD_BLOCKAGE')}>Road blockage</Button>
         <Button disabled={busy} onClick={() => problem('VEHICLE_BREAKDOWN')}>Breakdown</Button>
         <Button disabled={busy} onClick={() => problem('DELAY')}>Delay</Button>
         <Button disabled={busy} onClick={() => problem('CAPACITY_THRESHOLD')}>Vehicle full</Button>
         <Button disabled={busy} onClick={() => problem('OTHER')}>Other problem</Button>
-      </>}
+      </div>
+    </div>}
+    {editable && !editing && <div className="action-group" role="group" aria-label="Change the plan">
+      <span className="action-label">Change the plan</span>
+      <div className="actions">
       {pending.length > 0 && <Button disabled={busy} onClick={() => setOrder(pending.map(s => s.id))}>Edit stop order</Button>}
-      <Button disabled={busy} onClick={() => act(() => routesApi.reoptimize(route.id, route.version), r => `${r.reference} re-optimized (revision ${r.revision}).`)}>Re-optimize now</Button>
+      <Button disabled={busy} onClick={() => act(() => routesApi.reoptimize(route.id, route.version), r => `${r.reference} re-optimized (revision ${r.revision}).`)}>Re-plan the order now</Button>
       <Button disabled={busy} onClick={() => setModal({
         title: route.status === 'PROPOSED' ? `Discard ${route.reference}?` : `Cancel ${route.reference}?`, fields: [],
         submitLabel: route.status === 'PROPOSED' ? 'Discard plan' : 'Cancel route',
@@ -243,6 +313,7 @@ function RouteDetail({ route, notify, onChange }: { route: ApiRoute; notify: (t:
           : `The driver stops this route. Stops not yet collected go back to the waiting list for the next route, and their citizens see that they are waiting again.`,
         submit: () => act(() => routesApi.cancel(route.id, route.version), r => `${r.reference} ${route.status === 'PROPOSED' ? 'discarded' : 'cancelled'}.`),
       })}>{route.status === 'PROPOSED' ? 'Discard plan' : 'Cancel route'}</Button>
+      </div>
     </div>}
     {editing && <div className="actions" role="group" aria-label="Edit stop order">
       <Button primary disabled={busy} onClick={() => act(() => routesApi.reorder(route.id, order!, route.version), r => `${r.reference} saved with your order (revision ${r.revision}).`)}>Save order</Button>
@@ -266,6 +337,106 @@ function RouteDetail({ route, notify, onChange }: { route: ApiRoute; notify: (t:
       {r.notes.map((n, i) => <div key={i} className="muted">{n}</div>)}
     </li>)}</ol>
     {modal && <FormDialog spec={modal} close={() => setModal(null)} saving={busy} />}
+  </Card>;
+}
+
+// ───────── Sending to a driver (proposal §5.3.1 step 5) ─────────
+
+const NEXT_STEP: Record<RouteStatus, { title: string; text: (driver: string) => string }> = {
+  PROPOSED: { title: 'Next: send it to a driver.', text: () => 'Check the stops and the map, choose which collector drives it, then press Send. Nothing reaches anyone until you do.' },
+  PUBLISHED: { title: 'Sent. Waiting for the driver to start.', text: d => `${d} sees this route in the SafaiRoute app and starts it from there. Record problems below if something comes up.` },
+  IN_PROGRESS: { title: 'On the road.', text: d => `${d} is working through the stops. Follow the truck on Live trucks; record problems below and the rest of the route is re-planned.` },
+  COMPLETED: { title: 'Finished.', text: () => 'Every stop was collected or skipped. Nothing more to do here.' },
+  CANCELLED: { title: 'Cancelled.', text: () => 'Stops that were not collected went back to the waiting list for the next route.' },
+};
+
+/** Planned → Sent → On the road → Finished, with the current one highlighted. */
+function RouteSteps({ status }: { status: RouteStatus }) {
+  const steps = ['Planned', 'Sent to driver', 'On the road', 'Finished'];
+  const at = { PROPOSED: 0, PUBLISHED: 1, IN_PROGRESS: 2, COMPLETED: 3, CANCELLED: -1 }[status];
+  if (at < 0) return null;
+  return <ol className="route-steps" aria-label="Where this route is">
+    {steps.map((s, i) => <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}><span aria-hidden="true">{i < at ? '✓' : i + 1}</span>{s}</li>)}
+  </ol>;
+}
+
+function driverLabel(d: DriverOption, route: { vehicle: { id: string } }): string {
+  if (d.onRoute) return `${d.displayName} · busy on ${d.onRoute.reference}`;
+  if (d.vehicle?.id === route.vehicle.id) return `${d.displayName} · usual driver of this truck`;
+  if (d.vehicle) return `${d.displayName} · usually drives ${d.vehicle.registrationNumber}`;
+  return `${d.displayName} · free`;
+}
+
+/** Why a proposal cannot be sent right now (its truck is busy or off the road), or '' when it can. */
+function sendBlocker(r: RouteSummary, vehicles: ApiVehicle[]): string {
+  const v = vehicles.find(x => x.id === r.vehicle.id);
+  if (!v) return '';
+  if (v.onRoute && v.onRoute.id !== r.id) return `Truck ${v.registrationNumber} is out on ${v.onRoute.reference} now. Send this once that route ends, or discard it and plan again with another truck.`;
+  if (v.status !== 'AVAILABLE') return `Truck ${v.registrationNumber} is marked “${v.status === 'MAINTENANCE' ? 'in maintenance' : 'not available'}”. Make it available on the Live trucks page, or discard this plan and plan again with another truck.`;
+  return '';
+}
+
+/** Who drives this route today, and the Send button. Defaults to the driver the plan was made for. */
+function SendControls({ route, drivers, busy, blocked = false, onSend }: { route: RouteSummary; drivers: DriverOption[]; busy: boolean; blocked?: boolean; onSend: (driverId: string) => void }) {
+  const [choice, setChoice] = useState('');
+  const planned = drivers.find(d => d.id === route.driver.id);
+  const options = planned || !drivers.length ? drivers : [{ id: route.driver.id, displayName: route.driver.displayName, phone: null, vehicle: null, onRoute: null }, ...drivers];
+  const chosen = options.find(d => d.id === choice) ?? options.find(d => d.id === route.driver.id && !d.onRoute) ?? options.find(d => !d.onRoute) ?? options[0];
+  const name = chosen?.displayName ?? route.driver.displayName;
+  return <div className="send-controls">
+    <label><span>Driver</span>
+      <select aria-label={`Driver for ${route.reference}`} value={chosen?.id ?? route.driver.id} onChange={e => setChoice(e.target.value)} disabled={busy}>
+        {!options.length && <option value={route.driver.id}>{route.driver.displayName}</option>}
+        {options.map(d => <option key={d.id} value={d.id} disabled={!!d.onRoute}>{driverLabel(d, route)}</option>)}
+      </select>
+    </label>
+    <Button primary disabled={busy || blocked || !chosen || !!chosen.onRoute} onClick={() => chosen && onSend(chosen.id)}>Send to {name}</Button>
+  </div>;
+}
+
+/** Every proposal that has not gone out yet: whether it can go now, and Send / View stops / Discard. */
+function SendCard({ proposals, vehicles, drivers, current, notify, onReview, onChange, onPlan }: {
+  proposals: RouteSummary[]; vehicles: ApiVehicle[]; drivers: Record<string, DriverOption[]>; current: string; notify: (t: string) => void; onReview: (id: string) => void; onChange: (r: ApiRoute) => void; onPlan: () => void;
+}) {
+  const [busy, setBusy] = useState('');
+  const [confirm, setConfirm] = useState<RouteSummary | null>(null);
+  async function run(r: RouteSummary, call: () => Promise<ApiRoute>, done: (x: ApiRoute) => string) {
+    setBusy(r.id);
+    try { const x = await call(); setConfirm(null); onChange(x); notify(done(x)); }
+    catch (e) { notify(errorText(e)); } finally { setBusy(''); }
+  }
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
+  return <Card className="routes-panel send-card">
+    <div className="panel-head"><h2 id="send">Routes waiting for a driver</h2></div>
+    <p>Pick who drives, then press <strong>Send</strong>. The route appears in the driver’s app straight away.</p>
+    {!proposals.length ? <div className="send-empty"><p>Nothing is waiting. Every planned route has been sent.</p><Button primary onClick={onPlan}>Plan a route</Button></div>
+      : <ul className="send-list" aria-label="Routes waiting to be sent">
+      {proposals.map(r => {
+        const blocker = sendBlocker(r, vehicles);
+        const old = new Date(r.shiftStart).toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' }) < today;
+        return <li key={r.id} className={`${r.id === current ? 'is-open' : ''}${blocker ? ' is-blocked' : ''}`}>
+          <div className="send-top">
+            <div className="send-summary">
+              <strong>{r.reference}</strong>
+              <span className={`pill ${blocker ? 'pill-attention' : 'pill-go'}`}>{blocker ? 'Can’t send yet' : 'Ready to send'}</span>
+              <div className="muted">Truck {r.vehicle.registrationNumber} · {r.progress.total} stop{r.progress.total === 1 ? '' : 's'} · {km(r.plannedDistanceM)} · {dayTime(r.shiftStart)}–{time(r.shiftEnd)}</div>
+            </div>
+            <div className="send-links">
+              <Button disabled={!!busy} onClick={() => onReview(r.id)}>{r.id === current ? 'Stops shown below' : 'View stops and map'}</Button>
+              <Button subtle disabled={!!busy} onClick={() => setConfirm(r)}>Discard</Button>
+            </div>
+          </div>
+          {blocker ? <p className="send-blocker" role="note"><strong>Why:</strong> {blocker}</p>
+            : <>
+              {old && <p className="send-old" role="note">This plan was made for {dayTime(r.shiftStart).split(',')[0]}. If things have changed since, discard it and plan again.</p>}
+              <SendControls route={r} drivers={drivers[r.serviceArea.id] ?? []} busy={busy === r.id}
+                onSend={driverId => run(r, () => routesApi.publish(r.id, r.version, driverId), x => `${x.reference} sent to ${x.driver.displayName}. It is in their SafaiRoute app now.`)} />
+            </>}
+        </li>;
+      })}
+    </ul>}
+    {confirm && <FormDialog spec={{ title: `Discard ${confirm.reference}?`, fields: [], submitLabel: 'Discard plan', note: 'The plan is deleted. Nothing was sent to a driver, and its reports go back to waiting.',
+      submit: () => run(confirm, () => routesApi.cancel(confirm.id, confirm.version), x => `${x.reference} discarded.`) }} close={() => setConfirm(null)} saving={!!busy} />}
   </Card>;
 }
 

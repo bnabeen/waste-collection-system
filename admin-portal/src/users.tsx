@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, DataTable, FormDialog, InfoDialog, exportCSV, type Column, type ModalSpec } from './components';
+import { Button, Card, DataTable, DetailDialog, DetailFacts, FormDialog, InfoDialog, exportCSV, type Column, type ModalSpec } from './components';
 import { ApiError, errorText, isAdmin, roleLabel, statusLabel, usersApi, type ApiUser, type AreaRef, type InviteResult, type RoleCode, type UserStatus } from './http';
 
 type Row = { id: string; account: string; name: string; role: string; area: string; status: string };
-const columns: Column<Row>[] = [{ label: 'Account', key: 'account', width: 225 }, { label: 'Name / team', key: 'name', width: 225 }, { label: 'Role', key: 'role', width: 150 }, { label: 'Area', key: 'area', width: 150 }, { label: 'Status', key: 'status', width: 220 }];
+const columns: Column<Row>[] = [
+  { label: 'Account', key: 'account' }, { label: 'Name / team', key: 'name' }, { label: 'Role', key: 'role' }, { label: 'Area', key: 'area' },
+  { label: 'Status', key: 'status', render: r => <span className={`pill ${r.status === 'Active' ? 'pill-go' : r.status === 'Invited' ? 'pill-attention' : r.status === 'Suspended' ? 'pill-danger' : ''}`}>{r.status}</span> },
+];
 const ALL_WARDS = 'All wards';
 const roleByLabel = Object.fromEntries(Object.entries(roleLabel).map(([code, label]) => [label, code])) as Record<string, RoleCode>;
 const statusByLabel = Object.fromEntries(Object.entries(statusLabel).map(([code, label]) => [label, code])) as Record<string, UserStatus>;
@@ -54,7 +57,8 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
   }, [load]);
 
   const rows = useMemo(() => (users ?? []).map(toRow), [users]);
-  const user = users?.find(u => u.id === selected) ?? users?.[0];
+  const user = selected ? (users ?? []).find(u => u.id === selected) : undefined;
+  const userStatusPill = (s: UserStatus) => s === 'ACTIVE' ? 'pill-go' : s === 'INVITED' ? 'pill-attention' : 'pill-danger';
   const areaOptions = areas.map(a => a.name);
   const areaIdFor = (name: string) => (name === ALL_WARDS ? null : areas.find(a => a.name === name)?.id ?? null);
 
@@ -86,7 +90,7 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
           role: roleByLabel[values.role] as Exclude<RoleCode, 'RESIDENT'>,
           serviceAreaId: values.role === 'Administrator' ? null : areaIdFor(values.area),
         }), `Invitation created for ${values.name}.`);
-        if (result) { setInvite(result); setQuery(''); setAreaId(''); setStatus(''); setSelected(result.user.id); }
+        if (result) { setInvite(result); setQuery(''); setAreaId(''); setStatus(''); setSelected(''); }
       },
     });
   }
@@ -130,21 +134,39 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
     <input className="search" type="search" aria-label="Search users" placeholder="Search users" value={query} onChange={e => setQuery(e.target.value)} />
     <select aria-label="Filter by ward" value={areaId} onChange={e => setAreaId(e.target.value)}><option value="">All wards</option>{areas.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
     <select aria-label="Filter by status" value={status} onChange={e => setStatus(e.target.value as UserStatus | '')}><option value="">All statuses</option>{(Object.keys(statusLabel) as UserStatus[]).map(s => <option key={s} value={s}>{statusLabel[s]}</option>)}</select>
-    <Button onClick={download} disabled={!rows.length}>Export CSV</Button>
-    <Button onClick={load}>Refresh</Button>
   </div>;
 
   return <div className="page-content">
-    {toolbar}
-    {loadError ? <Card><p role="alert">{loadError}</p><Button onClick={load}>Retry</Button></Card>
-      : !users ? <p role="status">Loading users…</p>
-      : <DataTable label="Users" columns={columns} rows={rows} selected={user?.id} onSelect={r => setSelected(r.id)} rowLabel={r => r.name} />}
-    {user && <Card className="detail"><h2>Selected · {user.displayName}</h2><p>{[user.email, user.phone].filter(Boolean).join(' · ')} · {user.lastLoginAt ? `Last sign-in ${new Date(user.lastLoginAt).toLocaleString('en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium', timeStyle: 'short' })}` : 'Never signed in'} · Joined {new Date(user.createdAt).toLocaleDateString('en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium' })}</p></Card>}
-    {canManage && <div className="actions">
-      <Button primary onClick={addStaff} disabled={!areas.length}>+ Add staff account</Button>
-      <Button disabled={!user || user.id === me.id} onClick={() => user && editPermissions(user)}>Edit permissions</Button>
-      {user?.status === 'INVITED' && <Button disabled={saving} onClick={() => reissue(user)}>New invitation link</Button>}
-    </div>}
+    <Card className="routes-panel">
+      <div className="panel-head"><h2>Accounts</h2><div className="actions"><Button onClick={load}>Refresh</Button><Button onClick={download} disabled={!rows.length}>Export CSV</Button>{canManage && <Button primary onClick={addStaff} disabled={!areas.length}>Add staff account</Button>}</div></div>
+      {toolbar}
+      {loadError ? <><p role="alert">{loadError}</p><Button onClick={load}>Retry</Button></>
+        : !users ? <p role="status">Loading users…</p>
+        : <DataTable label="Users" columns={columns} rows={rows} selected={user?.id} onSelect={r => setSelected(r.id)} rowLabel={r => r.name} />}
+    </Card>
+    {user && <DetailDialog
+      size="medium"
+      title={user.displayName}
+      meta={<>
+        <span className={`pill ${userStatusPill(user.status)}`}>{statusLabel[user.status]}</span>
+        <span>{user.primaryRole ? roleLabel[user.primaryRole] : 'No role'}</span>
+      </>}
+      actions={canManage ? <>
+        {user.status === 'INVITED' && <Button disabled={saving} onClick={() => reissue(user)}>New invitation link</Button>}
+        <Button primary disabled={user.id === me.id} onClick={() => editPermissions(user)}>Edit permissions</Button>
+      </> : undefined}
+      close={() => setSelected('')}
+    >
+      <DetailFacts items={[
+        { label: 'Email', value: user.email ?? '—' },
+        { label: 'Phone', value: user.phone ?? '—' },
+        { label: 'Role', value: user.primaryRole ? roleLabel[user.primaryRole] : 'No role' },
+        { label: 'Area', value: user.serviceArea?.name ?? ALL_WARDS },
+        { label: 'Last sign-in', value: user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString('en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium', timeStyle: 'short' }) : 'Never signed in' },
+        { label: 'Joined', value: new Date(user.createdAt).toLocaleDateString('en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium' }) },
+      ]} />
+      {canManage && user.id === me.id && <p className="muted">You cannot change your own account permissions.</p>}
+    </DetailDialog>}
     {modal && <FormDialog spec={modal} close={() => setModal(null)} saving={saving} />}
     {invite && <InfoDialog title="Invitation link" close={() => setInvite(null)}>
       <p>Share this single-use link with <strong>{invite.user.displayName}</strong> ({invite.user.email}). It expires {new Date(invite.expiresAt).toLocaleString('en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium', timeStyle: 'short' })}.</p>

@@ -24,7 +24,7 @@ export default function MyReports() {
 
   return (
     <Screen>
-      <AppHeader title="My reports" subtitle="Track the progress of your reports." />
+      <AppHeader title="My reports" subtitle="See what has happened to each report you sent." />
       <FilterChips label="Filter reports" options={FILTERS} value={filter} onChange={setFilter} />
       {reports === null ? (
         error ? (

@@ -1,3 +1,4 @@
+import { File as DeviceFile } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import type { AreaRef } from './auth';
@@ -71,8 +72,9 @@ export const reportsApi = {
       const blob = photo.file ?? (await (await fetch(photo.uri)).blob());
       form.append('file', blob, name);
     } else {
-      // React Native's FormData uploads a local file from { uri, name, type }.
-      form.append('file', { uri: photo.uri, name, type: photo.mimeType || 'image/jpeg' } as unknown as Blob);
+      // The app's fetch is expo/fetch (Expo SDK 58), which cannot send React Native's { uri, name, type }
+      // file parts ("Unsupported FormDataPart implementation"). An expo-file-system File is a Blob it can send.
+      form.append('file', new DeviceFile(photo.uri) as unknown as Blob);
     }
     return api<{ photo: ReportPhoto }>('/report-photos', { method: 'POST', form }).then((r) => r.photo);
   },

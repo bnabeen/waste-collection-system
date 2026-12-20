@@ -2,19 +2,16 @@ import { useSyncExternalStore } from 'react';
 
 import { authApi, type AccountUser } from '@/api/auth';
 import { ApiError } from '@/api/client';
+import { notificationsApi, type ApiNotification } from '@/api/notifications';
 import { reportsApi, type ApiReport } from '@/api/reports';
+import type { DriverRoute } from '@/api/routes';
 import { tokenStore } from '@/api/tokenStore';
-import {
-  INITIAL_NOTIFICATIONS,
-  INITIAL_STOPS,
-  type NotificationItem,
-  type Role,
-  type Stop,
-} from '@/mocks/data';
+import { routesApi } from '@/api/routes';
+import type { Role } from '@/mocks/data';
 
 /**
- * App store. The session (signed-in account and role) and the resident's reports come from the
- * SafaiRoute API; notifications and stops are still mock data until those backend modules exist.
+ * App store. The session (signed-in account and role), the resident's reports and notifications, and
+ * the collector's route come from the SafaiRoute API.
  */
 export type SessionStatus = 'loading' | 'signedOut' | 'signedIn';
 
@@ -25,10 +22,15 @@ type State = {
   /** null until loaded. */
   reports: ApiReport[] | null;
   reportsError: string | null;
-  notifications: NotificationItem[];
-  stops: Stop[];
-  reminderOn: boolean;
-  notificationsEnabled: boolean;
+  /** The resident's notifications, newest first; null until loaded. */
+  notifications: ApiNotification[] | null;
+  unreadCount: number;
+  notificationsError: string | null;
+  /** A notification that arrived while the app was open, shown as a banner until dismissed. */
+  banner: ApiNotification | null;
+  /** The collector's route: undefined until loaded, null when none is assigned. */
+  route: DriverRoute | null | undefined;
+  routeError: string | null;
 };
 
 const initialState = (status: SessionStatus = 'signedOut'): State => ({
@@ -37,14 +39,19 @@ const initialState = (status: SessionStatus = 'signedOut'): State => ({
   role: null,
   reports: null,
   reportsError: null,
-  notifications: INITIAL_NOTIFICATIONS,
-  stops: INITIAL_STOPS,
-  reminderOn: false,
-  notificationsEnabled: true,
+  notifications: null,
+  unreadCount: 0,
+  notificationsError: null,
+  banner: null,
+  route: undefined,
+  routeError: null,
 });
 
 let state: State = initialState('loading');
 const listeners = new Set<() => void>();
+/** Notification ids already seen in this session, and whose they are: a new id later becomes the banner. */
+let seenNotifications: Set<string> | null = null;
+let seenFor: string | null = null;
 
 function setState(update: (s: State) => Partial<State>) {
   state = { ...state, ...update(state) };
@@ -99,6 +106,8 @@ export const actions = {
   },
 
   async signOut() {
+    seenNotifications = null;
+    seenFor = null;
     await authApi.logout().catch(() => tokenStore.clear());
     state = initialState('signedOut');
     listeners.forEach((l) => l());
@@ -119,37 +128,72 @@ export const actions = {
     setState((s) => ({ reports: [report, ...(s.reports ?? []).filter((r) => r.id !== report.id)] }));
   },
 
-  markNotificationRead(id: string) {
-    setState((s) => ({ notifications: s.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)) }));
-  },
-  toggleReminder() {
-    setState((s) => ({ reminderOn: !s.reminderOn }));
-  },
-  toggleNotifications() {
-    setState((s) => ({ notificationsEnabled: !s.notificationsEnabled }));
+  /**
+   * Load the signed-in person's notifications (GET /notifications). An unread one that was not there
+   * at the previous check is shown as a banner; the first load after sign-in only fills the list.
+   */
+  async loadNotifications() {
+    try {
+      const inbox = await notificationsApi.list();
+      const owner = state.user?.id ?? null;
+      if (owner !== seenFor) {
+        seenNotifications = null;
+        seenFor = owner;
+      }
+      const fresh = seenNotifications ? inbox.items.find((n) => !n.readAt && !seenNotifications?.has(n.id)) : undefined;
+      seenNotifications = new Set([...(seenNotifications ?? []), ...inbox.items.map((n) => n.id)]);
+      setState((s) => ({
+        notifications: inbox.items, unreadCount: inbox.unreadCount, notificationsError: null, banner: fresh ?? s.banner,
+      }));
+    } catch (e) {
+      setState(() => ({ notificationsError: e instanceof ApiError ? e.message : 'Could not load your notifications.' }));
+    }
   },
 
-  collectStop(id: string, input: { wasteType: string; quantityKg?: number; notes?: string; photoUri?: string }) {
-    setState((s) => ({
-      stops: s.stops.map((stop) =>
-        stop.id === id ? { ...stop, ...input, status: 'collected', timeLabel: `Today · ${kathmanduTime()}` } : stop,
-      ),
-    }));
+  dismissBanner() {
+    setState(() => ({ banner: null }));
   },
-  reportException(id: string, input: { reason: string; notes?: string; photoUri?: string }) {
+
+  /** Mark one notification read: shown at once, then saved (a failure reloads the real state). */
+  async markNotificationRead(id: string) {
+    if (state.banner?.id === id) setState(() => ({ banner: null }));
+    const target = state.notifications?.find((n) => n.id === id);
+    if (!target || target.readAt) return;
+    const now = new Date().toISOString();
     setState((s) => ({
-      stops: s.stops.map((stop) =>
-        stop.id === id
-          ? {
-              ...stop,
-              status: 'exception',
-              exceptionReason: input.reason.toLowerCase(),
-              notes: input.notes,
-              photoUri: input.photoUri,
-              timeLabel: `Today · ${kathmanduTime()}`,
-            }
-          : stop,
-      ),
+      notifications: s.notifications?.map((n) => (n.id === id ? { ...n, readAt: now } : n)) ?? null,
+      unreadCount: Math.max(0, s.unreadCount - 1),
     }));
+    try {
+      const res = await notificationsApi.read(id);
+      setState(() => ({ unreadCount: res.unreadCount }));
+    } catch {
+      await actions.loadNotifications();
+    }
+  },
+
+  async markAllNotificationsRead() {
+    const now = new Date().toISOString();
+    setState((s) => ({ notifications: s.notifications?.map((n) => ({ ...n, readAt: n.readAt ?? now })) ?? null, unreadCount: 0 }));
+    try {
+      await notificationsApi.readAll();
+    } catch {
+      await actions.loadNotifications();
+    }
+  },
+
+  /** Load the collector's route (GET /routes/mine). */
+  async loadRoute() {
+    try {
+      const route = await routesApi.mine();
+      setState(() => ({ route, routeError: null }));
+    } catch (e) {
+      setState(() => ({ routeError: e instanceof ApiError ? e.message : 'Could not load your route.' }));
+    }
+  },
+
+  /** Store the route a driver action (start, arrive, complete, skip) returned. */
+  routeSaved(route: DriverRoute) {
+    setState(() => ({ route, routeError: null }));
   },
 };

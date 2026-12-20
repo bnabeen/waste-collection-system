@@ -1,6 +1,7 @@
 # Local development database (backend-foundation.md §12.1).
 # Host port 5433 because a locally installed PostgreSQL already uses 5432.
 # Mailpit is added later with the notifications module.
+# `docker compose up -d` starts the database only; `docker compose --profile routing up -d` also starts OSRM.
 services:
   db:
     # PostgreSQL 16 with PostGIS (map and geometry functions), as in the proposal.
@@ -21,6 +22,19 @@ services:
       test: ["CMD-SHELL", "pg_isready -U smartwaste"]
       interval: 5s
       retries: 10
+
+  osrm:
+    # Road routing (OSRM) on OpenStreetMap data for Nepal, as in the proposal and the defence slides.
+    # Prepare the map once with scripts/osrm-prepare.ps1 (downloads ~415 MB, then extract/partition/customize);
+    # osrm-data/ is git-ignored. Without it this service cannot start and the backend estimates distances.
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    command: osrm-routed --algorithm mld --max-table-size 500 /data/nepal-latest.osrm
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./osrm-data:/data
+    restart: unless-stopped
+    profiles: ["routing"]
 
 volumes:
   pgdata:

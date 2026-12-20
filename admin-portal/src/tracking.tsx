@@ -19,7 +19,7 @@ function metresBetween(a: TrackPoint, b: TrackPoint) {
 
 type Row = { id: string; collector: string; updated: string; accuracy: string; speed: string; position: string };
 const columns: Column<Row>[] = [
-  { label: 'Collector', key: 'collector', width: 200 }, { label: 'Last fix', key: 'updated', width: 130 }, { label: 'GPS accuracy', key: 'accuracy', width: 130 },
+  { label: 'Driver', key: 'collector', width: 200 }, { label: 'Last seen', key: 'updated', width: 130 }, { label: 'Accurate to', key: 'accuracy', width: 130 },
   { label: 'Speed', key: 'speed', width: 110 }, { label: 'Position', key: 'position', width: 200 },
 ];
 const ago = (iso: string) => { const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000)); return s < 60 ? `${s} s ago` : `${Math.round(s / 60)} min ago`; };
@@ -67,34 +67,36 @@ export function TrackingPanel() {
     if (showRaw) out.push({ kind: 'line', id: 'raw', path: track.map(toLngLat), color: '#50675c', weight: 2, dashed: true });
     out.push({ kind: 'line', id: 'kept', path: accepted.map(toLngLat), color: '#176b47', weight: 5 });
     if (showRaw) {
-      // Name the reason next to a dropped reading only if no other named one is within 25 m, so labels never stack.
+      // Show dropped reason labels only when far enough from both other dropped labels and the live truck marker,
+      // so text never collides on the map; every point still exposes its full reason on hover via `title`.
       const named: TrackPoint[] = [];
       dropped.forEach((p, i) => {
-        const free = named.every(n => metresBetween(n, p) > 25);
+        const clearOfTruck = !last || metresBetween(last, p) > 120;
+        const free = clearOfTruck && named.every(n => metresBetween(n, p) > 80);
         if (free) named.push(p);
         out.push({ kind: 'dot', id: `drop-${i}`, at: toLngLat(p), color: '#a3271b', size: 12, label: free ? REASON_LABEL[p.rejectReason!].split(' (')[0] : undefined, labelColor: '#a3271b', title: `${REASON_LABEL[p.rejectReason!]} · ±${Math.round(p.accuracyM)} m` });
       });
     }
     if (last) {
       out.push({ kind: 'circle', id: 'accuracy', center: toLngLat(last), radiusM: last.accuracyM, color: '#e6a23c', fillOpacity: 0.2 });
-      out.push({ kind: 'dot', id: 'now', at: toLngLat(last), color: '#e6a23c', size: 18, title: `Latest position · ±${Math.round(last.accuracyM)} m` });
+      out.push({ kind: 'dot', id: 'now', at: toLngLat(last), color: '#e6a23c', icon: 'truck', label: current?.collector.displayName, title: `Latest position · ±${Math.round(last.accuracyM)} m` });
     }
     return out;
-  }, [track, accepted, dropped, showRaw, last]);
+  }, [track, accepted, dropped, showRaw, last, current?.collector.displayName]);
 
   return <Card className="tracking-panel">
-    <div className="panel-head"><h2>Live vehicle tracking</h2><Button onClick={load}>Refresh</Button></div>
-    <p>Collectors share their location from the mobile app while the route screen is open. Readings are filtered on the phone and the server (S-2).</p>
+    <div className="panel-head"><h2>Trucks sharing location now</h2><Button onClick={load}>Refresh</Button></div>
+    <p>A driver shows up here while the Route screen is open in the SafaiRoute app. Pick a driver in the list to see where they have been. Inaccurate GPS readings are left out automatically on the phone and again on the server.</p>
     {error && <p role="alert">{error}</p>}
-    {live && !live.length && <p className="muted">No vehicle has shared its location in the last 10 minutes.</p>}
+    {live && !live.length && <p className="muted">No driver has shared their location in the last 10 minutes. Ask the driver to open the Route screen in the app.</p>}
     {live && live.length > 0 && <DataTable label="Vehicles sharing location" columns={columns} rows={rows} selected={current?.collector.id} onSelect={r => setSelected(r.id)} rowLabel={r => r.collector} />}
     {current && track.length > 0 && <>
-      <div className="panel-head"><h3>GPS track · {current.collector.displayName}</h3>
-        <span className="panel-head"><select aria-label="Track period" value={hours} onChange={e => setHours(Number(e.target.value))}><option value={1}>Last hour</option><option value={3}>Last 3 hours</option><option value={12}>Last 12 hours</option></select>
-        <label className="toggle"><input type="checkbox" checked={showRaw} onChange={e => setShowRaw(e.target.checked)} /> Show raw readings</label></span></div>
+      <div className="panel-head"><h3>Where {current.collector.displayName} has been</h3>
+        <span className="panel-head-controls"><select aria-label="Track period" value={hours} onChange={e => setHours(Number(e.target.value))}><option value={1}>Last hour</option><option value={3}>Last 3 hours</option><option value={12}>Last 12 hours</option></select>
+        <label className="toggle"><input type="checkbox" checked={showRaw} onChange={e => setShowRaw(e.target.checked)} /> Show rejected readings</label></span></div>
       <p>{track.length} readings · <strong>{accepted.length} kept</strong> · {dropped.length} dropped{dropped.length ? `: ${Object.entries(byReason).map(([r, n]) => `${REASON_LABEL[r as RejectReason]} ${n}`).join(', ')}` : ''}</p>
       <GoogleMap className="track-map" fit={fit} shapes={shapes} height={420} label={`GPS track of ${current.collector.displayName}: ${accepted.length} readings kept, ${dropped.length} dropped${showRaw ? '; raw readings shown' : '; filtered track only'}.`} />
-      <p className="track-legend"><span className="kept" /> Filtered track (used for live position) {showRaw && <><span className="raw" /> Raw readings <span className="dropped" /> Dropped reading</>}</p>
+      <p className="track-legend"><span className="kept" /> Path used for the live position {showRaw && <><span className="raw" /> Every reading as received <span className="dropped" /> Rejected reading</>}</p>
     </>}
   </Card>;
 }

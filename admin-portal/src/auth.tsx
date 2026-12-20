@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Button, Card } from './components';
+import { Brand, Button, Card } from './components';
 import { ApiError, authApi, errorText, isStaffAdmin, roleLabel, type ApiUser } from './http';
 
 function AuthShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
-  return <main id="main" className="auth-page" tabIndex={-1}><Card className="auth-card"><div className="brand"><span className="brand-symbol"><img src="/assets/imgIconBrandActive.svg" alt="" width="24" height="24" /></span><span><strong>SmartWaste</strong><small>COLLECTIVE CARE</small></span></div><div><h1>{title}</h1><p className="description">{subtitle}</p></div>{children}</Card></main>;
+  return <main id="main" className="auth-page" tabIndex={-1}><Card className="auth-card"><Brand /><div><h1>{title}</h1><p className="description">{subtitle}</p></div>{children}</Card></main>;
 }
 
 /** Admin sign-in (backend-foundation.md §13 step 5). Residents and collectors are sent to the app. */
@@ -13,7 +13,7 @@ export function LoginPage({ onSignedIn, notice }: { onSignedIn: (user: ApiUser) 
   const [password, setPassword] = useState('');
   const [error, setError] = useState(notice ?? '');
   const [busy, setBusy] = useState(false);
-  useEffect(() => { document.title = 'SmartWaste · Sign in'; }, []);
+  useEffect(() => { document.title = 'Sign in · SafaiRoute Admin'; }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -31,11 +31,11 @@ export function LoginPage({ onSignedIn, notice }: { onSignedIn: (user: ApiUser) 
     } finally { setBusy(false); }
   }
 
-  return <AuthShell title="Sign in" subtitle="Admin workspace for operations staff."><form className="auth-form" onSubmit={submit}>
+  return <AuthShell title="Sign in" subtitle="For municipality staff who manage waste collection."><form className="auth-form" onSubmit={submit}>
     <div className="form-field"><label htmlFor="login-email">Email</label><input id="login-email" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} /></div>
     <div className="form-field"><label htmlFor="login-password">Password</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></div>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <Button type="submit" primary disabled={busy}>{busy ? 'Signing in…' : 'Sign in securely'}</Button>
+    <Button type="submit" primary disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
   </form></AuthShell>;
 }
 
@@ -49,7 +49,7 @@ export function InvitePage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<ApiUser | null>(null);
-  useEffect(() => { document.title = 'SmartWaste · Accept invitation'; authApi.invitation(token).then(setInfo).catch(e => setLoadError(errorText(e))); }, [token]);
+  useEffect(() => { document.title = 'Accept invitation · SafaiRoute Admin'; authApi.invitation(token).then(setInfo).catch(e => setLoadError(errorText(e))); }, [token]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -63,7 +63,7 @@ export function InvitePage() {
   if (!info) return <AuthShell title="Invitation" subtitle="Set up your staff account."><p role="status">Checking invitation…</p></AuthShell>;
   if (done) {
     const portal = isStaffAdmin(done);
-    return <AuthShell title="Account ready" subtitle={`Welcome, ${done.displayName}.`}><p>{portal ? 'You can now sign in to the admin workspace.' : `Sign in to the SafaiRoute app with ${done.email} and your new password.`}</p>{portal && <Link className="button primary" to="/">Go to sign in</Link>}</AuthShell>;
+    return <AuthShell title="Account ready" subtitle={`Welcome, ${done.displayName}.`}><p>{portal ? 'You can now sign in to SafaiRoute Admin.' : `Sign in to the SafaiRoute app with ${done.email} and your new password.`}</p>{portal && <Link className="button primary" to="/">Go to sign in</Link>}</AuthShell>;
   }
   return <AuthShell title="Accept invitation" subtitle={`${info.displayName} · ${roleLabel[info.role]}${info.serviceArea ? ` · ${info.serviceArea}` : ''}`}><form className="auth-form" onSubmit={submit}>
     <div className="form-field"><label htmlFor="invite-email">Email</label><input id="invite-email" type="email" value={info.email} readOnly /></div>

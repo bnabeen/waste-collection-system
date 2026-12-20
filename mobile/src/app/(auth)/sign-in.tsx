@@ -45,7 +45,7 @@ export default function SignIn() {
 
   return (
     <Screen>
-      <AppHeader title="Sign in" subtitle="Access your assigned workspace." />
+      <AppHeader title="Sign in" subtitle="Residents and collectors sign in here." />
       <TextField
         label="Email or phone"
         placeholder="name@example.com"
@@ -72,9 +72,9 @@ export default function SignIn() {
       />
       <TextLink label="Forgot password?" onPress={() => router.push('/reset-password')} />
       {formError ? <Notice message={formError} tone="danger" /> : null}
-      <Button label="Sign in securely" loading={loading} onPress={submit} />
+      <Button label="Sign in" loading={loading} onPress={submit} />
       <Button label="Create resident account" variant="secondary" onPress={() => router.replace('/create-account')} />
-      <AppText variant="caption">Your role is assigned by the system after sign-in.</AppText>
+      <AppText variant="caption">The app opens the right screens for residents and collectors after you sign in.</AppText>
     </Screen>
   );
 }

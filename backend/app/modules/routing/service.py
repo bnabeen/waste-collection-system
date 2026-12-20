@@ -30,9 +30,10 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import Request
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -43,11 +44,12 @@ from ...lib.authz import AuthContext, area_scope, assert_any_role, has_role
 from ...lib.geo import point_sql
 from ...lib.request_info import iso, utcnow
 from ...models import (
-    CollectionLocation, Report, ReportEvent, Route, RouteIncident, RouteRevision, RouteStop, RouteStopItem, ServiceArea, Vehicle,
-    VehiclePosition,
+    CollectionLocation, Report, ReportEvent, RoleAssignment, Route, RouteIncident, RouteRevision, RouteStop, RouteStopItem, ServiceArea,
+    User, Vehicle, VehiclePosition,
 )
 from ..reports.categories import CATEGORY_LABEL
 from ..reports.priority import priority
+from ..notifications.service import notify_report, notify_staff, notify_user
 from ..reports.service import _missed_nearby, reference
 from . import clustering, distances, optimizer
 from .schemas import IncidentIn, OrderIn, PlanIn, ReoptimizeIn, SkipIn, StopDoneIn
@@ -56,6 +58,7 @@ log = logging.getLogger("safairoute.routing")
 
 STAFF = ["ADMIN", "SUPERVISOR"]
 LIVE = ("PUBLISHED", "IN_PROGRESS")
+KATHMANDU = ZoneInfo("Asia/Kathmandu")
 WASTE_KG = {"SMALL": 10, "MEDIUM": 25, "LARGE": 60}
 HOUSEHOLD_KG = 5
 SERVICE_BASE_S = 60
@@ -330,6 +333,7 @@ def _report_step(db: Session, actor_id: uuid.UUID | None, report_ids: list[uuid.
         db.execute(update(Report).where(Report.id == r.id).values(**changes, version=Report.version + 1, updated_at=func.now()))
         db.add(ReportEvent(report_id=r.id, actor_id=actor_id, event_type=event_type, from_status=r.status,
                            to_status=to_status or r.status, public_message=message))
+        notify_report(db, r, event_type, message)
 
 
 def _report_ids(stops: list[RouteStop]) -> list[uuid.UUID]:
@@ -451,22 +455,37 @@ def plan_route(db: Session, request: Request, auth: AuthContext, data: PlanIn) -
     return get_route(db, auth, route.id)
 
 
-def publish_route(db: Session, request: Request, auth: AuthContext, route_id: uuid.UUID, expected_version: int) -> dict:
+def publish_route(db: Session, request: Request, auth: AuthContext, route_id: uuid.UUID, expected_version: int,
+                  driver_id: uuid.UUID | None = None) -> dict:
+    """Send a proposal to its driver. `driver_id` lets staff hand today's route to another collector of the ward
+    (the truck's usual driver stays recorded on the vehicle)."""
     route = _lock(db, auth, route_id)
     _staff_only(auth, route)
     _check_version(route, expected_version)
     if route.status != "PROPOSED":
         raise conflict("Only a proposed route can be published.", "INVALID_STATUS")
     vehicle = db.scalar(select(Vehicle).where(Vehicle.id == route.vehicle_id).with_for_update(of=Vehicle))
-    if vehicle.status != "AVAILABLE" or vehicle.driver_id != route.driver_id:
-        raise conflict("The vehicle or its driver changed since this plan was made. Generate a new plan.", "STALE_PLAN")
+    if vehicle.status != "AVAILABLE":
+        raise conflict("This vehicle is no longer available. Generate a new plan with another vehicle.", "STALE_PLAN")
+    planned_driver = route.driver_id
+    driver_id = driver_id or route.driver_id
+    driver = db.scalar(select(User).where(
+        User.id == driver_id, User.organization_id == auth.organization_id, User.status == "ACTIVE",
+        exists().where(RoleAssignment.user_id == User.id, RoleAssignment.role == "COLLECTOR",
+                       or_(RoleAssignment.service_area_id.is_(None), RoleAssignment.service_area_id == route.service_area_id)),
+    ))
+    if driver is None:
+        raise field_error("driverId", "Choose an active collector who works in this ward.")
+    busy = db.scalar(select(Route).where(Route.driver_id == driver.id, Route.status.in_(LIVE)))
+    if busy:
+        raise field_error("driverId", f"{driver.display_name} is already on route {route_ref(busy)}. Choose another collector.")
     stops = _current_stops(db, route.id)
     if not stops:
         raise conflict("This plan has no stops to publish.", "EMPTY_ROUTE")
     try:
         with db.begin_nested():
             db.execute(update(RouteStopItem).where(RouteStopItem.stop_id.in_([s.id for s in stops])).values(reserved=True))
-            _bump(db, route, status="PUBLISHED", published_at=func.now())
+            _bump(db, route, status="PUBLISHED", published_at=func.now(), driver_id=driver.id)
     except IntegrityError as exc:
         text = str(exc.orig)
         if "routes_live" in text:
@@ -474,9 +493,20 @@ def publish_route(db: Session, request: Request, auth: AuthContext, route_id: uu
         raise conflict("Some requests in this plan were put on another route meanwhile. Generate a new plan.", "STALE_PLAN") from None
     day = route.shift_start.strftime("%d %b")
     _report_step(db, auth.user_id, _report_ids(stops), event_type="ROUTE_ASSIGNED", to_status="ASSIGNED",
-                 values={"assigned_to_id": route.driver_id}, message=f"Added to collection route {route_ref(route)} on {day}.")
+                 values={"assigned_to_id": driver.id}, message=f"Added to collection route {route_ref(route)} on {day}.")
+    collect = sum(1 for s in stops if s.kind == "COLLECT")
+    starts = route.shift_start.astimezone(KATHMANDU)
+    notify_user(
+        db, organization_id=route.organization_id, user_id=driver.id, kind="ROUTE_SENT", title=f"New route {route_ref(route)}",
+        body=f"{collect} stop{'s' if collect != 1 else ''} with {route.vehicle.registration_number}, from {starts.strftime('%H:%M')} on "
+             f"{starts.strftime('%d %b')}. Open the Route tab to start.",
+        route_id=route.id,
+    )
+    changes = {"stops": len(stops), "driver": driver.display_name}
+    if driver.id != planned_driver:
+        changes["plannedDriverId"] = str(planned_driver)
     write_audit(db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="route.published", entity_type="route",
-                entity_id=route.id, changes={"stops": len(stops)})
+                entity_id=route.id, changes=changes)
     db.commit()
     return get_route(db, auth, route.id)
 
@@ -493,6 +523,9 @@ def cancel_route(db: Session, request: Request, auth: AuthContext, route_id: uui
         _release(db, pending)
         _report_step(db, auth.user_id, _report_ids(pending), event_type="ROUTE_CANCELLED",
                      message="The collection route was changed. This will be added to another route.")
+        notify_user(db, organization_id=route.organization_id, user_id=route.driver_id, kind="ROUTE_CANCELLED",
+                    title=f"Route {route_ref(route)} stopped", body="The municipality stopped this route. Do not go to the remaining stops.",
+                    route_id=route.id)
     _bump(db, route, status="CANCELLED", completed_at=func.now())
     write_audit(db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="route.cancelled", entity_type="route",
                 entity_id=route.id, changes={"from": route.status, "pendingStops": len(pending)})
@@ -529,6 +562,17 @@ def _finish_if_done(db: Session, route: Route) -> None:
     open_left = db.scalar(select(func.count()).select_from(RouteStop).where(RouteStop.route_id == route.id, RouteStop.status.in_(("PENDING", "ARRIVED"))))
     if open_left == 0:
         _bump(db, route, status="COMPLETED", completed_at=func.now())
+        counts = dict(db.execute(
+            select(RouteStop.status, func.count()).where(RouteStop.route_id == route.id, RouteStop.kind == "COLLECT",
+                                                         RouteStop.status.in_(("COMPLETED", "SKIPPED"))).group_by(RouteStop.status)
+        ).all())
+        done, skipped = counts.get("COMPLETED", 0), counts.get("SKIPPED", 0)
+        notify_staff(
+            db, organization_id=route.organization_id, service_area_id=route.service_area_id, kind="ROUTE_DONE",
+            title=f"Route {route_ref(route)} finished",
+            body=f"{done} stop{'s' if done != 1 else ''} collected" + (f", {skipped} skipped and waiting for the next route." if skipped else "."),
+            route_id=route.id,
+        )
 
 
 def start_route(db: Session, request: Request, auth: AuthContext, route_id: uuid.UUID) -> dict:
@@ -585,6 +629,11 @@ def skip(db: Session, request: Request, auth: AuthContext, route_id: uuid.UUID, 
     _release(db, [stop])
     _report_step(db, auth.user_id, _report_ids([stop]), event_type="ROUTE_SKIPPED",
                  message=f"The team could not collect here this time ({data.reason}). It will be added to the next route.")
+    notify_staff(
+        db, organization_id=route.organization_id, service_area_id=route.service_area_id, kind="STOP_SKIPPED",
+        title=f"Stop skipped on {route_ref(route)}", body=f"Stop {stop.sequence}, {stop.label}: {data.reason}",
+        route_id=route.id, actor_id=auth.user_id,
+    )
     db.flush()
     _finish_if_done(db, route)
     write_audit(db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="route.stop_skipped", entity_type="route_stop",
@@ -722,9 +771,14 @@ def reoptimize(db: Session, route: Route, reason: str, *, actor_id: uuid.UUID | 
         deferred = [r for r in deferred if r not in new_reports]
         _report_step(db, actor_id, deferred, event_type="ROUTE_DEFERRED",
                      message="This could not fit in today's route after a change on the road. It will be added to the next route.")
-    db.flush()
     summary = (f"Revision {new_revision} ({REASON_LABEL[reason].lower()}): {len(plan.stops)} stop(s) re-planned"
                + (f", {len(plan.unassigned)} left for the next route" if plan.unassigned else "") + ".")
+    # The driver sees their own changes at once; a change made by staff or by the system gets a notification.
+    if live and actor_id != route.driver_id:
+        notify_user(db, organization_id=route.organization_id, user_id=route.driver_id, kind="ROUTE_CHANGED",
+                    title=f"Route {route_ref(route)} changed", body=f"{REASON_LABEL[reason]}: {len(plan.stops)} stop{'s' if len(plan.stops) != 1 else ''} left in the new order. "
+                    "Check the Route tab before the next stop.", route_id=route.id)
+    db.flush()
     return {"revision": new_revision, "stops": len(plan.stops), "unassigned": len(plan.unassigned), "summary": summary}
 
 
@@ -801,6 +855,11 @@ def report_incident(db: Session, request: Request, auth: AuthContext, route_id: 
         incident.status, incident.resolved_at = "RESOLVED", utcnow()
     else:
         incident.outcome = "Recorded for the municipality. The route is unchanged."
+    notify_staff(
+        db, organization_id=route.organization_id, service_area_id=route.service_area_id, kind="INCIDENT",
+        title=f"Problem on {route_ref(route)}: {REASON_LABEL.get(data.kind, 'Other problem')}",
+        body=" ".join(p for p in (data.note, incident.outcome) if p), route_id=route.id, actor_id=auth.user_id,
+    )
     write_audit(db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="route.incident", entity_type="route",
                 entity_id=route.id, changes={"kind": data.kind, "incident": str(incident.id)})
     db.commit()
@@ -963,6 +1022,38 @@ def on_report_verified(db: Session, request: Request, auth: AuthContext, report_
     return {"route": {"id": str(best.id), "reference": route_ref(best)}, "summary": result["summary"]}
 
 
+def on_report_assigned(db: Session, request: Request, auth: AuthContext, report_id: uuid.UUID) -> dict:
+    """Staff assigned a request to a collector. If that collector is out on a live route, the request is
+    added to it now (a staff edit, re-planned like any other change), so it shows in the driver's app.
+    Otherwise it waits for the next route. The answer says which, in words the portal can show."""
+    report = db.scalar(select(Report).where(Report.id == report_id))
+    if report is None or report.assigned_to_id is None:
+        return {"added": False, "reason": "NOT_ASSIGNED", "message": None}
+    name = report.assigned_to.display_name if report.assigned_to else "The collector"
+    on = route_of_reports(db, [report.id]).get(report.id)
+    if on is not None:
+        return {"added": False, "reason": "ALREADY_ON_ROUTE", "route": {"id": on["id"], "reference": on["reference"]},
+                "message": f"It is already on route {on['reference']}."}
+    route = db.scalar(select(Route).where(Route.driver_id == report.assigned_to_id, Route.status.in_(LIVE)).with_for_update(of=Route))
+    if route is None:
+        return {"added": False, "reason": "NO_LIVE_ROUTE",
+                "message": f"{name} has no route out now, so it is not on their phone yet. Plan a route to send it."}
+    demand = next(iter(_report_demands(db, report.organization_id, report.service_area_id, [report.id])), None)
+    if demand is None:
+        return {"added": False, "reason": "NOT_PLANNABLE", "message": "It could not be added to a route."}
+    stops = _current_stops(db, route.id)
+    planned = sum(s.demand_kg for s in stops if s.status == "PENDING")
+    if _load_since_unload(stops) + planned + demand.demand_kg > route.capacity_kg and _depot(db, route.vehicle) is None:
+        return {"added": False, "reason": "ROUTE_FULL", "route": {"id": str(route.id), "reference": route_ref(route)},
+                "message": f"Route {route_ref(route)} has no room left for it. Plan another route to send it."}
+    result = reoptimize(db, route, "MANUAL_EDIT", actor_id=auth.user_id, extra_demands=[demand])
+    write_audit(db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="route.reoptimized", entity_type="route",
+                entity_id=route.id, changes={"reason": "REPORT_ASSIGNED", "report": str(report.id)})
+    db.commit()
+    return {"added": True, "reason": "ADDED", "route": {"id": str(route.id), "reference": route_ref(route)}, "summary": result["summary"],
+            "message": f"Added to {name}\u2019s route {route_ref(route)}. It is on their phone now."}
+
+
 def check_delay(db: Session, collector_id: uuid.UUID) -> None:
     """After new GPS readings: if the driver's next stop is more than 15 minutes late against the plan,
     re-plan the rest of the route (stage 5: "significant collection delay")."""
@@ -1111,9 +1202,16 @@ def get_route(db: Session, auth: AuthContext, route_id: uuid.UUID) -> dict:
 
 
 def my_route(db: Session, auth: AuthContext) -> dict | None:
-    """Driver: their live route (published or in progress), if any."""
+    """Driver: their live route (published or in progress). With none, the route they completed today
+    (Asia/Kathmandu), so the app can still show the finished shift and its history."""
     assert_any_role(auth, ["COLLECTOR"])
     route = db.scalar(select(Route).where(Route.driver_id == auth.user_id, Route.status.in_(LIVE)))
+    if route is None:
+        today_start = datetime.now(KATHMANDU).replace(hour=0, minute=0, second=0, microsecond=0)
+        route = db.scalar(
+            select(Route).where(Route.driver_id == auth.user_id, Route.status == "COMPLETED", Route.completed_at >= today_start)
+            .order_by(Route.completed_at.desc()).limit(1)
+        )
     return get_route(db, auth, route.id) if route else None
 
 

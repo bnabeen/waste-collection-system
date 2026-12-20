@@ -81,7 +81,7 @@ def ctx() -> Ctx:
     with SessionLocal() as db:
         db.execute(
             text(
-                "TRUNCATE route_stop_items, route_stops, route_revisions, route_incidents, routes, vehicles, vehicle_positions, report_photos, report_events, reports, collection_locations, zones, audit_events, invitations, sessions, role_assignments, users,"
+                "TRUNCATE pickup_cancellations, pickup_schedules, notifications, route_stop_items, route_stops, route_revisions, route_incidents, routes, vehicles, vehicle_positions, report_photos, report_events, reports, collection_locations, zones, audit_events, invitations, sessions, role_assignments, users,"
                 " service_areas, organizations CASCADE"
             )
         )

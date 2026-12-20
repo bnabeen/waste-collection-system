@@ -24,6 +24,9 @@ export async function currentPosition(): Promise<Fix> {
   }
 }
 
+/** Ask for a position directly when the watch has been quiet this long. */
+const HEARTBEAT_MS = 15_000;
+
 export type WatchFix = { latitude: number; longitude: number; accuracy: number | null; speed: number | null; heading: number | null; timestamp: number };
 
 /**
@@ -32,18 +35,33 @@ export type WatchFix = { latitude: number; longitude: number; accuracy: number |
  * the callback under its own counter, and stops the watch when the two differ.
  */
 export async function watchPosition(onFix: (fix: WatchFix) => void, onError: (message: string) => void): Promise<{ remove: () => void }> {
+  // Phones and browsers report a new position mainly when it changes, so a parked truck (or a collector
+  // standing at a stop) could go silent and drop off the Live map after 10 minutes. If nothing has come
+  // for HEARTBEAT_MS, ask for the current position directly.
+  let lastFixAt = Date.now();
+  const emit = (fix: WatchFix) => { lastFixAt = Date.now(); onFix(fix); };
+  const heartbeat = (ask: () => void) => setInterval(() => { if (Date.now() - lastFixAt >= HEARTBEAT_MS) ask(); }, HEARTBEAT_MS);
+
   if (Platform.OS === 'web') {
     if (!('geolocation' in navigator)) throw new LocationError('This browser cannot share location.');
+    const toFix = (p: GeolocationPosition): WatchFix => ({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy, speed: p.coords.speed, heading: p.coords.heading, timestamp: p.timestamp });
+    const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 };
     const id = navigator.geolocation.watchPosition(
-      (p) => onFix({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy, speed: p.coords.speed, heading: p.coords.heading, timestamp: p.timestamp }),
+      (p) => emit(toFix(p)),
       (e) => onError(e.code === e.PERMISSION_DENIED ? 'Location permission was not given. Allow location for this site.' : 'GPS signal lost. Waiting for a new fix.'),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
+      options,
     );
-    return { remove: () => navigator.geolocation.clearWatch(id) };
+    const timer = heartbeat(() => navigator.geolocation.getCurrentPosition((p) => emit(toFix(p)), () => undefined, options));
+    return { remove: () => { navigator.geolocation.clearWatch(id); clearInterval(timer); } };
   }
+  // distanceInterval 0: a reading every ~5 s even when not moving (with 10 m, a still phone sent almost nothing).
+  const toFix = (p: Location.LocationObject): WatchFix => ({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy, speed: p.coords.speed, heading: p.coords.heading, timestamp: p.timestamp });
   const subscription = await Location.watchPositionAsync(
-    { accuracy: Location.Accuracy.BestForNavigation, timeInterval: 5000, distanceInterval: 10 },
-    (p) => onFix({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy, speed: p.coords.speed, heading: p.coords.heading, timestamp: p.timestamp }),
+    { accuracy: Location.Accuracy.BestForNavigation, timeInterval: 5000, distanceInterval: 0 },
+    (p) => emit(toFix(p)),
   );
-  return { remove: () => subscription.remove() };
+  const timer = heartbeat(() => {
+    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).then((p) => emit(toFix(p))).catch(() => undefined);
+  });
+  return { remove: () => { subscription.remove(); clearInterval(timer); } };
 }

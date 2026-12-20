@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ...db import get_db
 from ...lib.authz import CurrentUser
 from . import service
-from .schemas import IncidentIn, OrderIn, PlanIn, ReoptimizeIn, SkipIn, StopDoneIn, VersionIn
+from .schemas import IncidentIn, OrderIn, PlanIn, PublishIn, ReoptimizeIn, SkipIn, StopDoneIn, VersionIn
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
@@ -41,7 +41,7 @@ def plan(body: PlanIn, request: Request, auth: CurrentUser, db: Db):
 
 @router.get("/routes/mine")
 def mine(auth: CurrentUser, db: Db):
-    """Driver: their published or in-progress route, or null."""
+    """Driver: their published or in-progress route, else the one they completed today, or null."""
     return {"route": service.my_route(db, auth)}
 
 
@@ -51,9 +51,10 @@ def get_route(route_id: uuid.UUID, auth: CurrentUser, db: Db):
 
 
 @router.post("/routes/{route_id}/publish")
-def publish(route_id: uuid.UUID, body: VersionIn, request: Request, auth: CurrentUser, db: Db):
-    """Send the reviewed plan to the driver. Its requests become ASSIGNED to the driver."""
-    return {"route": service.publish_route(db, request, auth, route_id, body.expected_version)}
+def publish(route_id: uuid.UUID, body: PublishIn, request: Request, auth: CurrentUser, db: Db):
+    """Send the reviewed plan to a driver (the truck's own, or the collector chosen in `driverId`).
+    Its requests become ASSIGNED to that driver."""
+    return {"route": service.publish_route(db, request, auth, route_id, body.expected_version, body.driver_id)}
 
 
 @router.post("/routes/{route_id}/cancel")
