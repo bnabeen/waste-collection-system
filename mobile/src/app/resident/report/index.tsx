@@ -137,7 +137,7 @@ export default function ReportIssue() {
 
   return (
     <Screen>
-      <AppHeader title="Report issue" subtitle="Request a collection or tell us what needs attention." />
+      <AppHeader title="Report a problem" subtitle="Ask for a pickup, or tell the municipality about waste that needs clearing." />
       <PickerField
         label="What is it?"
         placeholder="Choose a request or problem"
@@ -179,7 +179,7 @@ export default function ReportIssue() {
         error={errors.description}
       />
       {errors.form ? <Notice tone="danger" message={errors.form} /> : null}
-      <Button label="Submit report" loading={loading} onPress={submit} />
+      <Button label="Send report" loading={loading} onPress={submit} />
       <AppText variant="caption">Only the service team can see your contact information.</AppText>
       <TextLink label="View my reports" onPress={() => router.push('/resident/report/mine')} />
     </Screen>
@@ -196,7 +196,7 @@ function LocationCard({ place, error, onRetry, onUseHome }: { place: Place; erro
       ) : place.kind === 'gps' ? (
         <View style={styles.lines}>
           <AppText variant="body">
-            {place.outside ? 'Outside the service area' : place.zone ? `${place.zone.name} · ${place.ward?.name}` : 'Location captured'}
+            {place.outside ? 'Outside the area SafaiRoute covers' : place.zone ? `${place.zone.name} · ${place.ward?.name}` : 'Location captured'}
           </AppText>
           <AppText variant="caption" color={weak ? colors.warningText : undefined}>
             {place.fix.accuracyM !== null ? `Accurate to about ${Math.round(place.fix.accuracyM)} m` : 'Accuracy unknown'}

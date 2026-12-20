@@ -161,6 +161,35 @@ def test_publishing_assigns_the_requests_to_the_driver_and_reserves_them(client,
     assert res.status_code == 409 and res.json()["error"]["code"] == "VEHICLE_ON_ROUTE"
 
 
+def test_staff_choose_which_collector_drives_when_sending(client, ctx):
+    w = World(ctx, client)
+    r1 = w.request(100)
+    staff(ctx, client, "spare@test.local", "COLLECTOR", ctx.ward_a)
+    staff(ctx, client, "other-ward@test.local", "COLLECTOR", ctx.ward_b)
+    spare = w.user_id("spare@test.local")
+    drivers = client.get(f"{API}/vehicles/drivers?serviceAreaId={ctx.ward_a}", headers=w.admin).json()["items"]
+    assert {d["displayName"] for d in drivers} == {"driver@test.local", "spare@test.local"}
+    assert all(d["onRoute"] is None for d in drivers)
+    plan = w.plan()
+    url = f"{API}/routes/{plan['id']}/publish"
+    # Only an active collector of this ward can be chosen.
+    res = client.post(url, headers=w.admin, json={"expectedVersion": plan["version"], "driverId": w.user_id("other-ward@test.local")})
+    assert res.status_code == 422 and res.json()["error"]["details"][0]["field"] == "driverId"
+    res = client.post(url, headers=w.admin, json={"expectedVersion": plan["version"], "driverId": spare})
+    assert res.status_code == 200, res.text
+    route = res.json()["route"]
+    assert route["status"] == "PUBLISHED" and route["driver"]["displayName"] == "spare@test.local"
+    assert w.report(r1["id"])["assignedTo"]["displayName"] == "spare@test.local"
+    # The chosen collector sees it in the app; the truck's usual driver does not, and stays its driver.
+    spare_auth = client.post(f"{API}/auth/login", json={"identifier": "spare@test.local", "password": "test-password-123", "client": "mobile"})
+    token = {"Authorization": f"Bearer {spare_auth.json()['session']['token']}"}
+    assert client.get(f"{API}/routes/mine", headers=token).json()["route"]["id"] == route["id"]
+    assert client.get(f"{API}/routes/mine", headers=w.driver).json()["route"] is None
+    drivers = {d["displayName"]: d for d in client.get(f"{API}/vehicles/drivers?serviceAreaId={ctx.ward_a}", headers=w.admin).json()["items"]}
+    assert drivers["spare@test.local"]["onRoute"]["reference"] == route["reference"]
+    assert drivers["driver@test.local"]["vehicle"]["id"] == w.vehicle["id"]
+
+
 def test_capacity_leaves_the_lowest_priority_points_for_the_next_route(client, ctx):
     w = World(ctx, client, capacity=100)
     w.request(100, amount="LARGE", urgency=5, category="ILLEGAL_DUMPING")  # 60 kg, urgent
@@ -219,6 +248,9 @@ def test_driver_works_through_the_route_and_citizens_see_collected(client, ctx):
     skipped = r2 if done is r1 else r1
     assert w.report(skipped["id"])["status"] == "ASSIGNED"  # back on the waiting list for the next route
     assert w.report(skipped["id"])["route"] is None
+    # The finished route stays visible to the driver for the rest of the day (History, "Route complete").
+    again = client.get(f"{API}/routes/mine", headers=w.driver).json()["route"]
+    assert again["id"] == route["id"] and again["status"] == "COMPLETED"
 
 
 def test_other_people_cannot_see_or_drive_a_route(client, ctx):
@@ -250,6 +282,34 @@ def test_a_new_high_priority_request_joins_the_live_route(client, ctx):
     assert urgent["reference"] in set().union(*(refs(s) for s in after["stops"]))
     assert urgent["verifyAnswer"]["report"]["status"] == "ASSIGNED"
     assert after["incidents"][0]["kind"] == "NEW_HIGH_PRIORITY_REQUEST"
+
+
+def test_assigning_a_request_to_a_driver_on_a_live_route_adds_it_to_their_route(client, ctx):
+    w = World(ctx, client)
+    w.request(100)
+    route = w.publish(w.plan())
+    low = w.request(-200, urgency=1, amount="SMALL")  # low priority: not added automatically
+    res = client.post(f"{API}/reports/{low['id']}/assign", headers=w.admin, json={"collectorId": w.user_id("driver@test.local"), "expectedVersion": 2})
+    assert res.status_code == 200, res.text
+    update = res.json()["routeUpdate"]
+    assert update["added"] and update["route"]["reference"] == route["reference"]
+    assert res.json()["report"]["route"]["reference"] == route["reference"]
+    after = w.get(route["id"])
+    assert after["revisions"][-1]["reason"] == "MANUAL_EDIT"
+    assert low["reference"] in set().union(*(refs(s) for s in after["stops"]))
+    mine = client.get(f"{API}/routes/mine", headers=w.driver).json()["route"]
+    assert low["reference"] in set().union(*(refs(s) for s in mine["stops"]))
+
+
+def test_assigning_to_a_driver_with_no_live_route_says_it_is_not_on_their_phone(client, ctx):
+    w = World(ctx, client)
+    r = w.request(100, urgency=1, amount="SMALL")
+    res = client.post(f"{API}/reports/{r['id']}/assign", headers=w.admin, json={"collectorId": w.user_id("driver@test.local"), "expectedVersion": 2})
+    assert res.status_code == 200, res.text
+    update = res.json()["routeUpdate"]
+    assert update == {"added": False, "reason": "NO_LIVE_ROUTE", "message": update["message"]}
+    assert "no route out now" in update["message"]
+    assert res.json()["report"]["status"] == "ASSIGNED"
 
 
 def test_a_road_blockage_takes_blocked_points_off_until_it_is_cleared(client, ctx):

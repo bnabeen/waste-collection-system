@@ -89,13 +89,37 @@ export async function mockApi(page: Page) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const syncVehicle = (r: any) => { const v = vehicles.find(x => x.id === r.vehicle.id)!; v.onRoute = LIVE_STATUSES.includes(r.status) ? { id: r.id, reference: r.reference, status: r.status } : null; };
   const busy = new Set<string>();
+  // Collectors of Ward A who may drive: the truck's own driver and a spare one with no truck.
+  const drivers = () => [
+    { id: collector.id, displayName: collector.displayName, phone: collector.phone, vehicle: { id: vehicles[0].id, registrationNumber: vehicles[0].registrationNumber } },
+    { id: 'a0000000-0000-4000-8000-0000000000c5', displayName: 'Team 05 collector', phone: '9800000005', vehicle: null },
+  ];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const full = (r: any) => ({ ...r, progress: summary(r).progress });
 
+  const notifications = [
+    { id: 'n0000000-0000-4000-8000-000000000001', kind: 'STAFF_NEW_REPORT', title: 'New report to check', body: 'R-0001: Illegal dumping in zone A1 (large amount).', reportId: reports[0].id, routeId: null, createdAt: '2026-12-20T04:00:00Z', readAt: null as string | null },
+    { id: 'n0000000-0000-4000-8000-000000000002', kind: 'STAFF_NEW_REPORT', title: 'New report to check', body: 'R-0002: Missed collection in zone A1.', reportId: reports[1].id, routeId: null, createdAt: '2026-12-19T04:00:00Z', readAt: '2026-12-19T05:00:00Z' as string | null },
+  ];
+  const unreadCount = () => notifications.filter(n => !n.readAt).length;
+  // Pickup schedules: one weekly schedule in zone A1 every day, so "today" always has a pickup.
+  const ktmToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
+  const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  const schedules = [{
+    id: 'f0000000-0000-4000-8000-000000000001', zone: { id: zones[0].id, code: 'A1', name: 'Zone A1' }, serviceArea: areas[0], wasteType: 'MIXED', wasteLabel: 'Mixed waste',
+    kind: 'WEEKLY', weekdays: [1, 2, 3, 4, 5, 6, 7], startsOn: '2026-12-01', endsOn: null as string | null, windowStart: '07:00', windowEnd: '09:00', windowLabel: '7–9 AM',
+    summary: 'Every day, 7–9 AM', note: null as string | null, active: true, nextPickup: ktmToday() as string | null, cancellations: [] as { date: string; reason: string }[], version: 1, createdAt: '2026-12-01T03:00:00Z',
+  }];
+  const occurrences = (days: number) => Array.from({ length: days }, (_, i) => addDays(ktmToday(), i)).flatMap(date => schedules.filter(s => s.active && s.weekdays.includes(new Date(`${date}T00:00:00Z`).getUTCDay() || 7)).map(s => {
+    const c = s.cancellations.find(x => x.date === date);
+    return { date, dateLabel: date, scheduleId: s.id, zone: s.zone, serviceArea: s.serviceArea, wasteType: s.wasteType, wasteLabel: s.wasteLabel, windowStart: s.windowStart, windowEnd: s.windowEnd, windowLabel: s.windowLabel, note: s.note, cancelled: !!c, cancelReason: c?.reason ?? null };
+  }));
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
-  // Google Maps is never loaded in tests (no internet, no key use): the map shows its fallback message.
+  // Google Maps is never loaded in tests (no internet, no key use), so maps fall back to OpenStreetMap;
+  // its tiles are blocked too, and the shapes are still drawn.
   await page.route('https://maps.googleapis.com/**', route => route.abort());
+  await page.route('https://tile.openstreetmap.org/**', route => route.abort());
   await page.route('**/api/v1/**', async route => {
     const req = route.request();
     const url = new URL(req.url());
@@ -103,6 +127,34 @@ export async function mockApi(page: Page) {
     const body = req.postDataJSON?.() ?? null;
     if (path === '/me') return json(route, { user: withRoles(users.find(u => u.primaryRole === 'ADMIN')!) });
     if (path === '/service-areas') return json(route, { items: areas });
+    if (path === '/notifications') return json(route, { items: notifications, unreadCount: unreadCount() });
+    if (path === '/notifications/read-all') { notifications.forEach(n => { n.readAt ??= '2026-12-20T05:00:00Z'; }); return json(route, { unreadCount: 0 }); }
+    const readOne = path.match(/^\/notifications\/([^/]+)\/read$/);
+    if (readOne) {
+      const n = notifications.find(x => x.id === readOne[1]);
+      if (!n) return json(route, { error: { code: 'NOT_FOUND', message: 'Notification not found.', requestId: 'test', details: [] } }, 404);
+      n.readAt ??= '2026-12-20T05:00:00Z';
+      return json(route, { notification: n, unreadCount: unreadCount() });
+    }
+    if (path === '/schedules' && req.method() === 'GET') return json(route, { items: schedules });
+    if (path === '/schedules/calendar') return json(route, { from: ktmToday(), days: Number(url.searchParams.get('days') ?? 14), items: occurrences(Number(url.searchParams.get('days') ?? 14)) });
+    if (path === '/schedules' && req.method() === 'POST') {
+      const zone = zones.find(z => z.id === body.zoneId)!;
+      const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      const created = { ...schedules[0], id: `f0000000-0000-4000-8000-00000000000${schedules.length + 1}`, zone: { id: zone.id, code: zone.code, name: zone.name }, serviceArea: zone.serviceArea,
+        wasteType: body.wasteType, wasteLabel: body.wasteType === 'MIXED' ? 'Mixed waste' : body.wasteType === 'ORGANIC' ? 'Organic (kitchen) waste' : 'Dry waste and recyclables',
+        kind: body.kind, weekdays: body.weekdays, startsOn: body.startsOn, windowStart: body.windowStart, windowEnd: body.windowEnd, windowLabel: `${body.windowStart}–${body.windowEnd}`,
+        summary: `Every ${body.weekdays.map((d: number) => names[d - 1]).join(' and ')}, ${body.windowStart}–${body.windowEnd}`, note: body.note, nextPickup: body.startsOn, cancellations: [] };
+      schedules.push(created);
+      return json(route, { schedule: created }, 201);
+    }
+    const cancelMatch = path.match(/^\/schedules\/([^/]+)\/cancellations(?:\/(.+))?$/);
+    if (cancelMatch) {
+      const s = schedules.find(x => x.id === cancelMatch[1])!;
+      if (req.method() === 'POST') s.cancellations.push({ date: body.date, reason: body.reason });
+      else s.cancellations = s.cancellations.filter(c => c.date !== cancelMatch[2]);
+      return json(route, { schedule: s }, req.method() === 'POST' ? 201 : 200);
+    }
     if (path === '/auth/logout') return route.fulfill({ status: 204 });
     if (path === '/users' && req.method() === 'GET') {
       const status = url.searchParams.get('status');
@@ -149,10 +201,11 @@ export async function mockApi(page: Page) {
       target.status = step.to;
       target.version += 1;
       target.history.push({ type: ra[2].toUpperCase(), status: step.to, message: step.message(body), internalNote: null, at: '2026-12-14T05:00:00Z' });
-      return json(route, { report: { ...target, priority: scoreOf(target) } });
+      const routeUpdate = ra[2] === 'assign' ? { added: false, reason: 'NO_LIVE_ROUTE', message: `${target.assignedTo!.displayName} has no route out now, so it is not on their phone yet. Plan a route to send it.` } : undefined;
+      return json(route, { report: { ...target, priority: scoreOf(target) }, ...(routeUpdate ? { routeUpdate } : {}) });
     }
     if (path === '/vehicles' && req.method() === 'GET') return json(route, { items: vehicles });
-    if (path === '/vehicles/drivers') return json(route, { items: [{ id: collector.id, displayName: collector.displayName, phone: collector.phone, vehicle: { id: vehicles[0].id, registrationNumber: vehicles[0].registrationNumber } }] });
+    if (path === '/vehicles/drivers') return json(route, { items: drivers().map(d => ({ ...d, onRoute: (() => { const r = routes.find(x => LIVE_STATUSES.includes(x.status as string) && x.driver.id === d.id); return r ? { id: r.id, reference: r.reference, status: r.status } : null; })() })) });
     if (path === '/vehicles' && req.method() === 'POST') {
       if (vehicles.some(v => v.registrationNumber === body.registrationNumber.toUpperCase())) return json(route, { error: { code: 'VALIDATION_FAILED', message: 'Some fields are invalid.', details: [{ field: 'registrationNumber', message: 'Another vehicle already has this registration number.' }] } }, 422);
       const created: V = { id: `f0000000-0000-4000-8000-00000000000${vehicles.length + 1}`, registrationNumber: body.registrationNumber.toUpperCase(), label: body.label, capacityKg: body.capacityKg, status: body.status, onRoute: null, serviceArea: areas.find(a => a.id === body.serviceAreaId)!, driver: null, depot: body.depot, version: 1, createdAt: '2026-12-14T05:00:00Z' };
@@ -198,7 +251,7 @@ export async function mockApi(page: Page) {
       if (!rg[2]) return json(route, { route: full(r) });
       if (rg[2] !== 'incidents' && body.expectedVersion !== r.version) return json(route, { error: { code: 'VERSION_CONFLICT', message: 'This route was changed by someone else. Reload and try again.' } }, 409);
       const revise = (reason: string, label: string, notes: string[] = []) => { r.revision += 1; r.revisions.push(revisionOf(r.revision, reason, label, notes)); };
-      if (rg[2] === 'publish') { r.status = 'PUBLISHED'; r.publishedAt = new Date().toISOString(); r.stops.forEach((s: { items: { kind: string }[]; label: string }) => busy.add(demands.find(d => d.label === s.label)!.key)); }
+      if (rg[2] === 'publish') { const d = drivers().find(x => x.id === body.driverId); if (d) r.driver = { id: d.id, displayName: d.displayName }; r.status = 'PUBLISHED'; r.publishedAt = new Date().toISOString(); r.stops.forEach((s: { items: { kind: string }[]; label: string }) => busy.add(demands.find(d => d.label === s.label)!.key)); }
       if (rg[2] === 'cancel') { r.status = 'CANCELLED'; busy.clear(); }
       if (rg[2] === 'reoptimize') revise('MANUAL_REOPTIMIZE', 'Re-optimized by staff');
       if (rg[2] === 'order') { r.stops = body.stopIds.map((id: string, i: number) => ({ ...r.stops.find((s: { id: string }) => s.id === id), sequence: i + 1 })); revise('MANUAL_EDIT', 'Edited by staff'); }

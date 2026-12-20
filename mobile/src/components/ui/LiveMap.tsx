@@ -1,11 +1,12 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { layout, TILE, type LatLng } from '@/lib/mapTiles';
 import { colors, radii, sizes, spacing } from '@/theme/theme';
 
 import { AppText } from './AppText';
+import { Icon } from './Icon';
 
 export type StopState = 'done' | 'pending' | 'next' | 'exception';
 export type MapMarker = LatLng & {
@@ -30,6 +31,19 @@ type Props = {
 };
 
 /**
+ * OpenStreetMap's tile servers block requests that do not name the app (they answer with an "Access blocked"
+ * 403 image). Browsers send their own User-Agent and Referer, but native image downloads use a generic one,
+ * so on phones we identify the app as the tile usage policy asks: https://operations.osmfoundation.org/policies/tiles/
+ */
+const TILE_HEADERS = Platform.OS === 'web' ? undefined : { 'User-Agent': 'SafaiRoute/1.0 (waste collection app; BCA project)' };
+/**
+ * Tiles are kept on the phone (memory and disk). Phones that loaded the map before the header was added
+ * saved OSM's "Access blocked" image, which OSM marks as valid for 7 days, under the tile's address. A new
+ * cache key makes them download the real tile again; change the version if that ever happens again.
+ */
+const TILE_CACHE = 'osm-v2';
+
+/**
  * A real street map from OpenStreetMap tiles with markers, an accuracy circle and an optional route
  * line. Drawn with plain views (Web Mercator maths in lib/mapTiles), so it works in Expo Go and on the web.
  */
@@ -52,7 +66,7 @@ export function LiveMap({ markers, accessibilityLabel, path, fit, height = sizes
   return (
     <View style={[styles.wrap, { height }]} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel} onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))}>
       {view?.tiles.map((t) => (
-        <Image key={t.key} source={{ uri: t.url }} style={[styles.tile, { left: t.x, top: t.y }]} cachePolicy="memory-disk" />
+        <Image key={t.key} source={{ uri: t.url, headers: TILE_HEADERS, cacheKey: `${TILE_CACHE}/${t.key}` }} style={[styles.tile, { left: t.x, top: t.y }]} cachePolicy="memory-disk" />
       ))}
       {segments.map((s) => (
         <View
@@ -69,17 +83,20 @@ export function LiveMap({ markers, accessibilityLabel, path, fit, height = sizes
         markers.map((m) => {
           const at = view.place(m);
           const ring = m.accuracyM ? Math.max(sizes.mapMarker, (2 * m.accuracyM) / view.metresPerPixel(m.latitude)) : 0;
-          const size = m.kind === 'stop' ? sizes.mapStop : sizes.mapMarker;
+          const size = m.kind === 'stop' ? sizes.mapStop : m.kind === 'vehicle' ? sizes.mapVehicle : sizes.mapMarker;
+          const truck = m.kind === 'vehicle' ? <Icon name="truck" size={sizes.mapVehicleIcon} color={colors.text} /> : null;
           const markerStyle = [styles.marker, markerLook(m), { width: size, height: size, borderRadius: size / 2, left: at.x - size / 2, top: at.y - size / 2 }];
           return (
             <View key={`${m.kind}-${m.label}`} pointerEvents="box-none" style={StyleSheet.absoluteFill}>
               {ring ? <View pointerEvents="none" style={[styles.ring, { width: ring, height: ring, borderRadius: ring / 2, left: at.x - ring / 2, top: at.y - ring / 2 }]} /> : null}
               {m.onPress ? (
                 <Pressable style={markerStyle} onPress={m.onPress} accessibilityRole="button" accessibilityLabel={m.label} hitSlop={spacing.sm}>
+                  {truck}
                   {m.text ? <AppText variant="tab" style={markerText(m)}>{m.text}</AppText> : null}
                 </Pressable>
               ) : (
                 <View pointerEvents="none" style={markerStyle}>
+                  {truck}
                   {m.text ? <AppText variant="tab" style={markerText(m)}>{m.text}</AppText> : null}
                 </View>
               )}
@@ -87,8 +104,31 @@ export function LiveMap({ markers, accessibilityLabel, path, fit, height = sizes
           );
         })}
       <View style={styles.attribution} pointerEvents="none">
-        <AppText variant="caption">© OpenStreetMap contributors</AppText>
+        <AppText variant="mapLabel">© OpenStreetMap contributors</AppText>
       </View>
+    </View>
+  );
+}
+
+const LEGEND_LABEL: Record<'vehicle' | 'home', string> = { vehicle: 'Truck', home: 'Your home' };
+
+/**
+ * Key for the map, drawn with the same marker looks as the map itself (a small truck badge, a green dot),
+ * so the two cannot drift apart. Each entry says what the marker is in words, so colour is not the only cue.
+ */
+export function MapLegend({ kinds }: { kinds: ('vehicle' | 'home')[] }) {
+  return (
+    <View style={styles.legend} accessible accessibilityLabel={`Map key: ${kinds.map((k) => LEGEND_LABEL[k]).join(', ')}`}>
+      {kinds.map((kind) => (
+        <View key={kind} style={styles.legendItem}>
+          <View style={[styles.legendSwatch, styles[kind]]}>
+            {kind === 'vehicle' ? <Icon name="truck" size={sizes.legendIcon} color={colors.text} /> : null}
+          </View>
+          <AppText variant="meta" color={colors.text}>
+            {LEGEND_LABEL[kind]}
+          </AppText>
+        </View>
+      ))}
     </View>
   );
 }
@@ -119,5 +159,8 @@ const styles = StyleSheet.create({
   stopException: { backgroundColor: colors.dangerText, borderWidth: 2 },
   textOnDark: { color: colors.onPrimary },
   textOnLight: { color: colors.text },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  legendSwatch: { width: sizes.legendSwatch, height: sizes.legendSwatch, borderRadius: sizes.legendSwatch / 2, alignItems: 'center', justifyContent: 'center' },
   attribution: { position: 'absolute', right: 0, bottom: 0, paddingHorizontal: spacing.xs, backgroundColor: colors.mapAttribution },
 });

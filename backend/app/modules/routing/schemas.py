@@ -32,6 +32,12 @@ class VersionIn(CamelModel):
     expected_version: Version
 
 
+class PublishIn(VersionIn):
+    """Send a proposal to a driver. `driverId` picks who drives it today; left out, it goes to the truck's own driver."""
+
+    driver_id: UuidField("Choose a collector.") | None = None
+
+
 class ReoptimizeIn(CamelModel):
     include_new_requests: bool = True
     expected_version: Version

@@ -82,11 +82,14 @@ def drivers(db: Session, auth: AuthContext, service_area_id: uuid.UUID) -> list[
         .where(User.organization_id == auth.organization_id, User.status == "ACTIVE", _collector_in(service_area_id))
         .order_by(User.display_name)
     ).unique().all()
-    driving = {v.driver_id: v for v in db.scalars(select(Vehicle).where(Vehicle.driver_id.in_([u.id for u in users]))).unique()} if users else {}
+    ids = [u.id for u in users]
+    driving = {v.driver_id: v for v in db.scalars(select(Vehicle).where(Vehicle.driver_id.in_(ids))).unique()} if users else {}
+    on_route = {r.driver_id: r for r in db.scalars(select(Route).where(Route.driver_id.in_(ids), Route.status.in_(LIVE))).unique()} if users else {}
     return [
         {
             "id": str(u.id), "displayName": u.display_name, "phone": u.phone,
             "vehicle": {"id": str(driving[u.id].id), "registrationNumber": driving[u.id].registration_number} if u.id in driving else None,
+            "onRoute": {"id": str(r.id), "reference": f"RT-{r.number:04d}", "status": r.status} if (r := on_route.get(u.id)) else None,
         }
         for u in users
     ]

@@ -80,8 +80,13 @@ def reject(report_id: uuid.UUID, body: RejectIn, request: Request, auth: Current
 
 @router.post("/reports/{report_id}/assign")
 def assign(report_id: uuid.UUID, body: AssignIn, request: Request, auth: CurrentUser, db: Db):
-    """VERIFIED → ASSIGNED, or reassign to another collector of the ward."""
-    return {"report": service.assign_report(db, request, auth, report_id, body)}
+    """VERIFIED → ASSIGNED, or reassign to another collector of the ward. If the collector is out on a
+    live route, the request is added to it (`routeUpdate.added`); `routeUpdate.message` says what happened."""
+    report = service.assign_report(db, request, auth, report_id, body)
+    update = routing.on_report_assigned(db, request, auth, report_id)
+    if update.get("added"):
+        report = service.get_report(db, auth, report_id)
+    return {"report": report, "routeUpdate": update}
 
 
 @router.post("/reports/{report_id}/close")

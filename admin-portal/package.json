@@ -1,5 +1,5 @@
 {
-  "name": "smart-waste-admin",
+  "name": "safairoute-admin",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@fontsource/inter": "^5.2.0",
+    "leaflet": "^1.9.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.0.0"
@@ -20,6 +21,7 @@
   "devDependencies": {
     "@playwright/test": "^1.50.0",
     "@types/google.maps": "^3.67.1",
+    "@types/leaflet": "^1.9.23",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

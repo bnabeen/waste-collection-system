@@ -58,7 +58,7 @@ const styles = StyleSheet.create({
   card: { gap: spacing.sm, paddingHorizontal: spacing.lg },
   row: { flexDirection: 'row', justifyContent: 'space-between' },
   cell: { width: 30, alignItems: 'center', gap: 3 },
-  day: { minWidth: 21, height: 29, paddingHorizontal: 4, borderRadius: 6, backgroundColor: colors.dayCell, alignItems: 'center', justifyContent: 'center' },
+  day: { minWidth: 21, minHeight: 29, paddingHorizontal: 4, borderRadius: 6, backgroundColor: colors.dayCell, alignItems: 'center', justifyContent: 'center' },
   daySelected: { backgroundColor: colors.primary },
   dot: { width: 4, height: 4, borderRadius: radii.pill, backgroundColor: colors.primary },
   dotSpace: { height: 4 },

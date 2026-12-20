@@ -1,12 +1,14 @@
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Linking, Platform } from 'react-native';
 
+import { ApiError } from '@/api/client';
 import { trackingApi, type GpsPoint } from '@/api/tracking';
 import { watchPosition } from '@/lib/location';
 
 /** S-2 on the phone: high-accuracy mode, a reading every ~5 s or 10 m (native), and readings worse than
  * 30 m dropped before upload (the server checks again and also drops impossible jumps). */
-const MAX_ACCURACY_M = 30;
+export const MAX_ACCURACY_M = 30;
 const SEND_EVERY_MS = 10_000;
 const MAX_QUEUE = 500; // about 40 minutes offline at one reading every 5 s
 
@@ -20,7 +22,17 @@ export type SharingState = {
   droppedOnPhone: number;
   droppedOnServer: number;
   waiting: number; // readings queued for the next upload
+  /** When the server last accepted an upload: the office sees the truck only if this is recent. */
+  lastSentAt?: Date;
+  /** Why the last upload failed (cleared by the next success). */
+  uploadError?: string;
+  /** Android gave the app only approximate location (readings ~2 km wide), so nothing can be shared. */
+  approximate?: boolean;
 };
+
+/** The office's live view drops a truck after 10 minutes without a reading; warn well before that. */
+export const REACHING_OFFICE_MS = 45_000;
+export const reachingOffice = (s: SharingState) => !!s.lastSentAt && Date.now() - s.lastSentAt.getTime() < REACHING_OFFICE_MS;
 
 const newTripId = () =>
   'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -34,6 +46,7 @@ const newTripId = () =>
  * needs a development build (PROGRESS.md V5 note).
  */
 export function useLocationSharing(active: boolean) {
+  const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<SharingState>({ status: 'off', sent: 0, droppedOnPhone: 0, droppedOnServer: 0, waiting: 0 });
   const queue = useRef<GpsPoint[]>([]);
   const trip = useRef(newTripId());
@@ -47,9 +60,22 @@ export function useLocationSharing(active: boolean) {
       const result = await trackingApi.send(batch, trip.current);
       queue.current = queue.current.slice(batch.length);
       const dropped = Object.values(result.rejected).reduce((a, b) => a + (b ?? 0), 0);
-      setState((s) => ({ ...s, sent: s.sent + result.accepted, droppedOnServer: s.droppedOnServer + dropped, waiting: queue.current.length }));
-    } catch {
-      // Keep the readings and try again on the next round (no signal, server busy).
+      setState((s) => ({
+        ...s, sent: s.sent + result.accepted, droppedOnServer: s.droppedOnServer + dropped, waiting: queue.current.length,
+        lastSentAt: new Date(), uploadError: undefined,
+      }));
+    } catch (e) {
+      if (__DEV__) console.warn('[tracking] upload failed:', e);
+      // A batch the server refuses as invalid would block every later reading: drop it. Anything else
+      // (no signal, timeout, server restarting) keeps the readings for the next round.
+      const refused = e instanceof ApiError && e.status === 422;
+      if (refused) queue.current = queue.current.slice(batch.length);
+      setState((s) => ({
+        ...s,
+        waiting: queue.current.length,
+        droppedOnServer: refused ? s.droppedOnServer + batch.length : s.droppedOnServer,
+        uploadError: e instanceof ApiError && e.status === 401 ? 'You were signed out. Sign in again to share your location.' : e instanceof ApiError ? e.message : 'Could not send your location.',
+      }));
     } finally {
       sending.current = false;
     }
@@ -66,7 +92,9 @@ export function useLocationSharing(active: boolean) {
         setState((s) => ({ ...s, status: 'error', error: 'Location permission was not given. Allow location for SafaiRoute in your settings.' }));
         return;
       }
-      setState((s) => ({ ...s, status: 'starting', error: undefined }));
+      // Android 12+: the person can allow "Approximate" only; the phone then reports ~2 km wide positions.
+      const approximate = Platform.OS === 'android' && permission.android?.accuracy === 'coarse';
+      setState((s) => ({ ...s, status: 'starting', error: undefined, approximate }));
       try {
         subscription = await watchPosition(
           (fix) => {
@@ -110,7 +138,14 @@ export function useLocationSharing(active: boolean) {
       flush();
       setState((s) => ({ ...s, status: 'off' }));
     };
-  }, [active, flush]);
+  }, [active, flush, attempt]);
 
-  return state;
+  /** Ask again for precise location (Android shows "Change to precise location"); else open the app's settings. */
+  const askForPrecise = useCallback(async () => {
+    const permission = await Location.requestForegroundPermissionsAsync();
+    if (Platform.OS === 'android' && permission.android?.accuracy !== 'fine') await Linking.openSettings();
+    setAttempt((n) => n + 1); // restart the GPS watch with the new permission
+  }, []);
+
+  return { ...state, askForPrecise };
 }

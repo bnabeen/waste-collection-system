@@ -10,12 +10,12 @@ that exist only in the migration SQL:
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 from geoalchemy2 import Geometry
-from sqlalchemy import BigInteger, Boolean, CHAR, DateTime, Enum, Float, ForeignKey, Integer, SmallInteger, String, Text, func
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy import BigInteger, Boolean, CHAR, Date, DateTime, Time, Enum, Float, ForeignKey, Integer, SmallInteger, String, Text, func
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # Enum types already exist in PostgreSQL, so SQLAlchemy must not try to create them.
@@ -440,3 +440,62 @@ class RouteIncident(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     reported_by: Mapped[User | None] = relationship(lazy="joined")
+
+
+class Notification(Base):
+    """One message for one person (in-app inbox, task T14). Written in the same transaction as the
+    change it reports. `push_state` is for Firebase push delivery (T18) and stays empty until then."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[uuid.UUID] = _id()
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(30))
+    title: Mapped[str] = mapped_column(String(120))
+    body: Mapped[str] = mapped_column(String(500))
+    report_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"))
+    route_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("routes.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = _created_at()
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    push_state: Mapped[str | None] = mapped_column(String(20))
+
+
+class PickupSchedule(Base):
+    """Which days the truck comes to a zone (task T17): weekly on some weekdays (1 = Monday ... 7 = Sunday,
+    from `starts_on`, until `ends_on` if set) or once (`starts_on` = `ends_on`). Times are Kathmandu time."""
+
+    __tablename__ = "pickup_schedules"
+
+    id: Mapped[uuid.UUID] = _id()
+    organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"))
+    zone_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("zones.id"))
+    waste_type: Mapped[str] = mapped_column(String(20))
+    kind: Mapped[str] = mapped_column(String(10))
+    weekdays: Mapped[list[int]] = mapped_column(ARRAY(SmallInteger), default=list)
+    starts_on: Mapped[date] = mapped_column(Date)
+    ends_on: Mapped[date | None] = mapped_column(Date)
+    window_start: Mapped[time] = mapped_column(Time)
+    window_end: Mapped[time] = mapped_column(Time)
+    note: Mapped[str | None] = mapped_column(String(200))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+
+    zone: Mapped[Zone] = relationship(lazy="joined")
+    cancellations: Mapped[list["PickupCancellation"]] = relationship(lazy="selectin", cascade="all, delete-orphan", order_by="PickupCancellation.service_date")
+
+
+class PickupCancellation(Base):
+    """One date of a schedule that will not happen, with the reason residents are shown."""
+
+    __tablename__ = "pickup_cancellations"
+
+    id: Mapped[uuid.UUID] = _id()
+    schedule_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("pickup_schedules.id", ondelete="CASCADE"))
+    service_date: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String(200))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created_at()

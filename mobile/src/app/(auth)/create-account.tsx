@@ -37,7 +37,7 @@ export default function CreateAccount() {
         setAreas(items);
         setAreasError(undefined);
       })
-      .catch((e) => setAreasError(e instanceof ApiError ? e.message : 'Could not load service areas.'));
+      .catch((e) => setAreasError(e instanceof ApiError ? e.message : 'Could not load the list of wards.'));
 
   useEffect(() => {
     fetchAreas();
@@ -73,7 +73,7 @@ export default function CreateAccount() {
     const next: Errors = {
       name: required(name, 'Enter your full name.'),
       phone: isNepalPhone(phone) ? undefined : 'Enter a 10-digit mobile number starting with 98 or 97.',
-      ward: home ? undefined : required(ward, 'Select your service area or use your current location.'),
+      ward: home ? undefined : required(ward, 'Choose your ward, or press Use my current location.'),
       password: password.length >= 8 ? undefined : 'Password must be at least 8 characters.',
     };
     setErrors(next);
@@ -111,7 +111,7 @@ export default function CreateAccount() {
 
   return (
     <Screen>
-      <AppHeader title="Create account" subtitle="Register as a resident." />
+      <AppHeader title="Create account" subtitle="For residents. It takes about a minute." />
       <TextField label="Full name" placeholder="Your full name" autoComplete="name" value={name} onChangeText={setName} error={errors.name} />
       <TextField
         label="Phone number"
@@ -134,14 +134,14 @@ export default function CreateAccount() {
       ) : null}
       {locationError ? <Notice tone="warning" message={locationError} /> : null}
       <PickerField
-        label="Address / ward"
-        placeholder={areas.length ? 'Or select your service area' : 'Loading service areas…'}
+        label="Your ward"
+        placeholder={areas.length ? 'Or choose your ward from the list' : 'Loading wards…'}
         options={areas.map((a) => a.name)}
         value={ward}
         onChange={pickWard}
         error={errors.ward ?? areasError}
       />
-      {areasError ? <TextLink label="Retry loading service areas" onPress={fetchAreas} /> : null}
+      {areasError ? <TextLink label="Try loading wards again" onPress={fetchAreas} /> : null}
       <TextField
         label="Password"
         placeholder="At least 8 characters"

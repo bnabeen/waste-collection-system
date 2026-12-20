@@ -1,0 +1,28 @@
+import { router } from 'expo-router';
+
+import type { ApiNotification } from '@/api/notifications';
+import { actions, kathmanduDate, kathmanduTime } from '@/store/appStore';
+
+export type InboxRole = 'resident' | 'collector';
+
+/** "Today · 10:29 AM" or "19 Dec · 4:05 PM" (Asia/Kathmandu). */
+export function notificationTime(iso: string) {
+  const d = new Date(iso);
+  return kathmanduDate(d) === kathmanduDate() ? `Today · ${kathmanduTime(d)}` : `${kathmanduDate(d)} · ${kathmanduTime(d)}`;
+}
+
+/** Alerts that need action now get the warning colour in the banner and the list. */
+export const isUrgent = (n: ApiNotification) => n.kind === 'VEHICLE_NEAR' || n.kind === 'ROUTE_CHANGED' || n.kind === 'ROUTE_CANCELLED';
+
+/** Mark it read and open what it is about: the vehicle map, the report, or the collector's route. */
+export function openNotification(n: ApiNotification, role: InboxRole) {
+  actions.markNotificationRead(n.id);
+  if (role === 'resident') {
+    if (n.kind === 'VEHICLE_NEAR') router.navigate('/resident/schedule/vehicle');
+    else if (n.reportId) router.navigate({ pathname: '/resident/report/[id]', params: { id: n.reportId } });
+    return;
+  }
+  // A report assigned to the collector may not be on a route yet: Today lists those as well as the route.
+  if (n.kind === 'REPORT_ASSIGNED_TO_YOU') router.navigate('/collector');
+  else if (n.routeId || n.reportId) router.navigate('/collector/route');
+}

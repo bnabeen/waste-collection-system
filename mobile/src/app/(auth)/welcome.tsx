@@ -6,18 +6,18 @@ import { AppHeader, AppText, Button, HeroCard, Screen } from '@/components/ui';
 export default function Welcome() {
   return (
     <Screen>
-      <AppHeader title="Welcome" subtitle="Cleaner streets start with us." />
+      <AppHeader title="Welcome to SafaiRoute" subtitle="Cleaner streets for your neighbourhood." />
       <HeroCard
-        eyebrow="SMART COLLECTION"
-        title="Waste, managed better."
-        body="Know your pickup time. Report issues. Keep your community clean."
+        eyebrow="FOR RESIDENTS AND COLLECTORS"
+        title="Know when the waste truck comes."
+        body="See your pickup days, watch the truck on the map, and report waste problems near your home."
       />
       <AppText variant="section" accessibilityRole="header">
-        Choose your access
+        Get started
       </AppText>
       <Button label="Sign in" onPress={() => router.push('/sign-in')} />
       <Button label="Create resident account" variant="secondary" onPress={() => router.push('/create-account')} />
-      <AppText variant="caption">Collectors and administrators use assigned accounts.</AppText>
+      <AppText variant="caption">Collectors: sign in with the account your municipality gave you.</AppText>
     </Screen>
   );
 }

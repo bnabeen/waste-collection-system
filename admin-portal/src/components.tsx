@@ -1,15 +1,20 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { toCSV } from './csv';
 
-export function Button({ children, onClick, primary = false, disabled = false, type = 'button' }: { children: ReactNode; onClick?: () => void; primary?: boolean; disabled?: boolean; type?: 'submit' | 'button' }) {
-  return <button className={`button${primary ? ' primary' : ''}`} type={type} onClick={onClick} disabled={disabled}>{children}</button>;
+export function Button({ children, onClick, primary = false, danger = false, subtle = false, disabled = false, type = 'button' }: { children: ReactNode; onClick?: () => void; primary?: boolean; danger?: boolean; subtle?: boolean; disabled?: boolean; type?: 'submit' | 'button' }) {
+  const cls = ['button', primary && 'primary', danger && 'danger', subtle && 'subtle'].filter(Boolean).join(' ');
+  return <button className={cls} type={type} onClick={onClick} disabled={disabled}>{children}</button>;
+}
+/** SafaiRoute Admin wordmark: the Figma brand symbol beside the product name. */
+export function Brand() {
+  return <span className="brand"><span className="brand-symbol"><img src="/assets/imgIconBrandActive.svg" alt="" width="24" height="24" /></span><span><strong>SafaiRoute</strong><small>Admin</small></span></span>;
 }
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <section className={`card ${className}`}>{children}</section>;
 }
-export type Column<T> = { label: string; key: keyof T; width: number };
+export type Column<T> = { label: string; key: keyof T; width?: number; render?: (row: T) => ReactNode };
 export function DataTable<T extends { id: string }>({ label, columns, rows, onSelect, selected, rowLabel = row => row.id }: { label: string; columns: Column<T>[]; rows: T[]; onSelect?: (row: T) => void; selected?: string; rowLabel?: (row: T) => string }) {
-  return <div className="table-scroll" tabIndex={0} role="region" aria-label={`${label} table`}><table><caption className="sr-only">{label}</caption><colgroup>{columns.map((col, i) => <col key={String(col.key)} style={i === columns.length - 1 ? undefined : { width: `${(col.width + (i === 0 ? 12 : 0)) / 1010 * 100}%` }} />)}</colgroup><thead><tr>{columns.map(col => <th scope="col" key={String(col.key)}>{col.label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id}>{columns.map((col, i) => <td key={String(col.key)}>{i === 0 && onSelect ? <button className="row-select" aria-label={`Select ${rowLabel(row)}`} aria-pressed={row.id === selected} onClick={() => onSelect(row)}>{String(row[col.key])}</button> : String(row[col.key])}</td>)}</tr>)}{!rows.length && <tr><td colSpan={columns.length} className="empty">No matching records. Try changing your filters.</td></tr>}</tbody></table></div>;
+  return <div className="table-scroll" tabIndex={0} role="region" aria-label={`${label} table`}><table><caption className="sr-only">{label}</caption><thead><tr>{columns.map(col => <th scope="col" key={String(col.key)} style={col.width ? { minWidth: col.width } : undefined}>{col.label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id} className={[row.id === selected && 'is-selected', onSelect && 'is-clickable'].filter(Boolean).join(' ') || undefined} onClick={onSelect ? () => onSelect(row) : undefined}>{columns.map((col, i) => <td key={String(col.key)}>{i === 0 && onSelect ? <button className="row-select" aria-label={`Select ${rowLabel(row)}`} aria-pressed={row.id === selected} onClick={e => { e.stopPropagation(); onSelect(row); }}>{col.render ? col.render(row) : String(row[col.key])}</button> : col.render ? col.render(row) : String(row[col.key])}</td>)}</tr>)}{!rows.length && <tr><td colSpan={columns.length} className="empty">No matching records. Try a different search or filter.</td></tr>}</tbody></table></div>;
 }
 export function exportCSV(name: string, headers: string[], rows: (string | number)[][]) {
   const url = URL.createObjectURL(new Blob(['\uFEFF' + toCSV(headers, rows)], { type: 'text/csv;charset=utf-8;' }));
@@ -27,12 +32,13 @@ export function FormDialog({ spec, close, saving }: { spec: ModalSpec; close: ()
     return () => { dialog?.close(); queueMicrotask(() => returnFocus.current?.focus()); };
   }, []);
   return <dialog ref={ref} aria-labelledby="dialog-title" onKeyDown={event => {
+    if (event.key === 'Escape') { event.stopPropagation(); return; }
     if (event.key !== 'Tab') return;
     const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, textarea'));
     const first = focusable[0], last = focusable.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-  }} onCancel={event => { if (saving) event.preventDefault(); else close(); }}><form onSubmit={async event => {
+  }} onCancel={event => { event.stopPropagation(); if (saving) event.preventDefault(); else close(); }}><form onSubmit={async event => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
     if (Object.values(values).some(v => !v.trim())) return;
@@ -49,5 +55,57 @@ export function InfoDialog({ title, children, close }: { title: string; children
     dialog?.showModal();
     return () => { dialog?.close(); queueMicrotask(() => returnFocus.current?.focus()); };
   }, []);
-  return <dialog ref={ref} aria-labelledby="info-title" onCancel={close}><h2 id="info-title">{title}</h2>{children}<div className="actions"><Button primary onClick={close}>Done</Button></div></dialog>;
+  return <dialog ref={ref} aria-labelledby="info-title" onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }} onCancel={e => { e.stopPropagation(); close(); }}><h2 id="info-title">{title}</h2>{children}<div className="actions"><Button primary onClick={close}>Done</Button></div></dialog>;
+}
+
+/**
+ * Reusable pop-up dialog for inspecting a record selected from a table (Reports, People, Vehicles).
+ * Keeps header layout, status metadata, action placement, Escape handling, backdrop dismiss and focus return consistent.
+ */
+export function DetailDialog({ title, meta, actions, close, size = 'wide', className = '', children }: {
+  title: ReactNode;
+  meta?: ReactNode;
+  actions?: ReactNode;
+  close: () => void;
+  size?: 'wide' | 'medium';
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const returnFocus = useRef(document.activeElement as HTMLElement | null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => { dialog?.close(); queueMicrotask(() => returnFocus.current?.focus()); };
+  }, []);
+  return <dialog
+    ref={ref}
+    className={`detail-dialog detail-dialog-${size} ${className}`.trim()}
+    aria-labelledby={titleId}
+    onClick={e => { if (e.target === ref.current) close(); }}
+    onCancel={e => { e.preventDefault(); close(); }}
+  >
+    <div className="detail-dialog-head">
+      <div className="detail-dialog-meta">
+        <h2 id={titleId}>{title}</h2>
+        {meta && <div className="detail-dialog-sub">{meta}</div>}
+      </div>
+      <div className="detail-dialog-right">
+        {actions && <div className="actions">{actions}</div>}
+        <button type="button" className="dialog-close" aria-label="Close window" onClick={close}>×</button>
+      </div>
+    </div>
+    <div className="detail-dialog-body">{children}</div>
+  </dialog>;
+}
+
+/** Formats a zone without repeating its code when the name already includes it (e.g. "Zone A1" not "A1 · Zone A1"). */
+export function zoneLabel(code: string, name: string) {
+  return name.toLowerCase().includes(code.toLowerCase()) ? name : `Zone ${code} · ${name}`;
+}
+
+/** Clean two-column label/value grid for use inside DetailDialog. */
+export function DetailFacts({ items }: { items: { label: string; value: ReactNode }[] }) {
+  return <dl className="detail-facts">{items.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>;
 }

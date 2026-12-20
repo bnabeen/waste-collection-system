@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, DataTable, FormDialog, type Column, type ModalSpec } from './components';
+import { Button, Card, DataTable, DetailDialog, DetailFacts, FormDialog, type Column, type ModalSpec } from './components';
 import { formatBoundary, outerRings, parseBoundary } from './geo';
 import { GoogleMap, type MapShape } from './googleMap';
 import { ApiError, errorText, isAdmin, usersApi, zonesApi, type ApiLocation, type ApiUser, type ApiZone, type AreaRef } from './http';
 
 type Row = { id: string; code: string; name: string; ward: string; area: string; locations: number; status: string };
-const columns: Column<Row>[] = [{ label: 'Zone', key: 'code', width: 110 }, { label: 'Name', key: 'name', width: 230 }, { label: 'Ward', key: 'ward', width: 170 }, { label: 'Area', key: 'area', width: 150 }, { label: 'Locations', key: 'locations', width: 150 }, { label: 'Status', key: 'status', width: 150 }];
+const columns: Column<Row>[] = [
+  { label: 'Zone', key: 'code' }, { label: 'Name', key: 'name' }, { label: 'Ward', key: 'ward' }, { label: 'Area', key: 'area' }, { label: 'Locations', key: 'locations' },
+  { label: 'Status', key: 'status', render: r => <span className={`pill ${r.status === 'Active' ? 'pill-go' : ''}`}>{r.status}</span> },
+];
 const WARD_COLOURS = ['#176b47', '#2f6fb0', '#c2691d', '#8a3fa0', '#a3271b', '#4f7d1c'];
 const BOUNDARY_HELP = 'Boundary: one "latitude, longitude" corner per line (copy from Google Maps or OpenStreetMap), or paste GeoJSON from geojson.io.';
 
@@ -24,6 +27,7 @@ export function ZonesPanel({ me, notify }: { me: ApiUser; notify: (text: string)
   const [modal, setModal] = useState<ModalSpec | null>(null);
   const [saving, setSaving] = useState(false);
   const [showOff, setShowOff] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
   const canManage = isAdmin(me);
 
   const load = useCallback(async () => {
@@ -34,7 +38,8 @@ export function ZonesPanel({ me, notify }: { me: ApiUser; notify: (text: string)
   }, []);
   useEffect(() => { load(); usersApi.serviceAreas().then(setAreas).catch(() => setAreas([])); }, [load]);
 
-  const zone = zones?.find(z => z.id === selected) ?? zones?.find(z => z.active) ?? zones?.[0];
+  const zone = selected ? (zones ?? []).find(z => z.id === selected) : undefined;
+  const activeZone = zone ?? zones?.find(z => z.active) ?? zones?.[0];
   // The map shows the zones in use; switched-off ones (other wards) only on request or when selected.
   const drawn = useMemo(() => (zones ?? []).filter(z => z.active || showOff || z.id === selected), [zones, showOff, selected]);
   const rows = useMemo<Row[]>(() => (zones ?? []).map(z => ({ id: z.id, code: z.code, name: z.name, ward: z.serviceArea.name, area: hectares(z.areaSqM), locations: z.locationCount, status: z.active ? 'Active' : 'Inactive' })), [zones]);
@@ -100,12 +105,12 @@ export function ZonesPanel({ me, notify }: { me: ApiUser; notify: (text: string)
   const allPoints = useMemo(() => drawn.flatMap(z => outerRings(z.boundary).flat()), [drawn]);
   const wards = useMemo(() => [...new Map(drawn.map(z => [z.serviceArea.id, z.serviceArea])).values()], [drawn]);
   const switchedOff = (zones ?? []).filter(z => !z.active).length;
-  const selectedId = zone?.id;
+  const selectedId = activeZone?.id;
   const shapes = useMemo<MapShape[]>(() => [
     ...drawn.map((z): MapShape => ({
       kind: 'polygon', id: `zone-${z.id}`, rings: outerRings(z.boundary), color: wardColour(z.serviceArea.id),
       fillOpacity: !z.active ? 0.06 : z.id === selectedId ? 0.35 : 0.2, weight: z.id === selectedId ? 3 : 2,
-      title: `${z.code} · ${z.name} · ${z.serviceArea.name}`, onClick: () => setSelected(z.id),
+      title: `${z.code} · ${z.name} · ${z.serviceArea.name}`, onClick: () => { setSelected(z.id); setDetailOpen(true); },
     })),
     // Zone code on the top edge of its outline, clear of the locations inside it.
     ...drawn.map((z): MapShape => {
@@ -120,8 +125,14 @@ export function ZonesPanel({ me, notify }: { me: ApiUser; notify: (text: string)
   ], [drawn, locations, wardColour, selectedId]);
 
   return <Card className="zones-panel">
-    <h2>Collection zones</h2>
-    <p>Wards are split into collection zones. A resident who registers with their location is placed in the zone that contains it.</p>
+    <div className="panel-head">
+      <h2>Collection zones</h2>
+      <div className="actions">
+        <Button onClick={load}>Refresh</Button>
+        {canManage && <Button primary onClick={addZone} disabled={!areas.length}>Add zone</Button>}
+      </div>
+    </div>
+    <p>Each ward is split into collection zones. When a resident signs up with their location, SafaiRoute places them in the zone around their home. Only active zones take new residents and reports.</p>
     {loadError ? <><p role="alert">{loadError}</p><Button onClick={load}>Retry</Button></>
       : !zones ? <p role="status">Loading zones…</p>
       : <>
@@ -130,13 +141,24 @@ export function ZonesPanel({ me, notify }: { me: ApiUser; notify: (text: string)
           {switchedOff > 0 && <label className="toggle"><input type="checkbox" checked={showOff} onChange={e => setShowOff(e.target.checked)} /> Show {switchedOff} switched-off zone{switchedOff === 1 ? '' : 's'} on the map</label>}
           <div className="zone-legend">{wards.map(w => <span key={w.id}><i style={{ background: wardColour(w.id) }} />{w.name}</span>)}<span><i style={{ background: '#142d23', borderRadius: '50%' }} />Collection location</span></div>
         </>}
-        <DataTable label="Collection zones" columns={columns} rows={rows} selected={zone?.id} onSelect={r => setSelected(r.id)} rowLabel={r => `zone ${r.code}`} />
-        {canManage && <div className="actions">
-          <Button primary onClick={addZone} disabled={!areas.length}>+ Add zone</Button>
-          <Button disabled={!zone || saving} onClick={() => zone && editZone(zone)}>Edit zone</Button>
-          <Button onClick={load}>Refresh</Button>
-        </div>}
+        <DataTable label="Collection zones" columns={columns} rows={rows} selected={zone?.id} onSelect={r => { setSelected(r.id); setDetailOpen(true); }} rowLabel={r => `zone ${r.code}`} />
       </>}
+    {detailOpen && zone && <DetailDialog
+      size="medium"
+      title={`${zone.code} · ${zone.name}`}
+      meta={<><span className={`pill ${zone.active ? 'pill-go' : ''}`}>{zone.active ? 'Active' : 'Inactive'}</span><span>{zone.serviceArea.name}</span></>}
+      actions={canManage ? <Button primary disabled={saving} onClick={() => editZone(zone)}>Edit zone</Button> : undefined}
+      close={() => { setDetailOpen(false); setSelected(''); }}
+    >
+      <DetailFacts items={[
+        { label: 'Zone code', value: zone.code },
+        { label: 'Zone name', value: zone.name },
+        { label: 'Ward', value: zone.serviceArea.name },
+        { label: 'Area', value: hectares(zone.areaSqM) },
+        { label: 'Locations', value: String(zone.locationCount) },
+        { label: 'Status', value: zone.active ? 'Active' : 'Inactive' },
+      ]} />
+    </DetailDialog>}
     {modal && <FormDialog spec={modal} close={() => setModal(null)} saving={saving} />}
   </Card>;
 }
