@@ -1,6 +1,6 @@
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 
-import { AppHeader, AppText, Card, EmptyState, ErrorState, ListItemSkeleton, LiveMap, Notice, Screen, StatusChip } from '@/components/ui';
+import { AppHeader, AppText, Card, EmptyState, ErrorState, ListItemSkeleton, LiveMap, MapLegend, Notice, Screen } from '@/components/ui';
 import { useMyVehicles } from '@/hooks/useMyVehicles';
 import { agoLabel, secondsAgo, vehicleSummary } from '@/lib/tracking';
 import { spacing } from '@/theme/theme';
@@ -16,15 +16,15 @@ export default function TrackVehicle() {
 
   return (
     <Screen>
-      <AppHeader title="Collection vehicle" subtitle="See where the collection vehicle is right now." />
+      <AppHeader title="Where is the truck?" subtitle="The waste truck for your area, live on the map." />
       {error && !data ? <ErrorState title="Vehicle location unavailable" message={error} /> : null}
       {!data && !error ? <ListItemSkeleton /> : null}
       {data && !vehicle ? (
-        <EmptyState title="No vehicle on the road" message="When the collector for your area starts the route, the vehicle appears here." />
+        <EmptyState title="No truck on the road right now" message="When the driver for your area starts today’s route, the truck appears here." />
       ) : null}
       {vehicle ? (
         <>
-          {vehicle.near ? <Notice tone="warning" message="The collection vehicle is near your home. Bring your waste out now." /> : null}
+          {vehicle.near ? <Notice tone="warning" message="The truck is near your home. Bring your waste out now." /> : null}
           <LiveMap
             accessibilityLabel={`Map: ${vehicle.label}, ${vehicleSummary(vehicle)}`}
             markers={[
@@ -32,10 +32,7 @@ export default function TrackVehicle() {
               { ...vehicle.position, kind: 'vehicle' as const, label: vehicle.label, accuracyM: vehicle.position.accuracyM },
             ]}
           />
-          <View style={styles.legend}>
-            <StatusChip label="● Vehicle" tone="warning" />
-            {data?.home ? <StatusChip label="● Your home" /> : null}
-          </View>
+          <MapLegend kinds={data?.home ? ['vehicle', 'home'] : ['vehicle']} />
           <Card>
             <AppText variant="detailTitle">{vehicle.label}</AppText>
             <AppText variant="body">{vehicleSummary(vehicle)}</AppText>
@@ -54,6 +51,5 @@ export default function TrackVehicle() {
 }
 
 const styles = StyleSheet.create({
-  legend: { flexDirection: 'row', gap: spacing.sm },
   note: { marginTop: -spacing.xs },
 });

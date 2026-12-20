@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Animated, StyleSheet, View, type DimensionValue } from 'react-native';
+import { AccessibilityInfo, Animated, StyleSheet, View, type DimensionValue } from 'react-native';
 
 import { colors, radii, spacing } from '@/theme/theme';
 
@@ -7,10 +7,15 @@ import { AppText } from './AppText';
 import { Button } from './Button';
 import { Icon } from './Icon';
 
-/** Pulsing grey block used to build loading skeletons. */
+/** Pulsing grey block used to build loading skeletons. Stays still when the phone asks for reduced motion. */
 export function Skeleton({ height = 16, width = '100%', radius = radii.input }: { height?: number; width?: DimensionValue; radius?: number }) {
   const [opacity] = useState(() => new Animated.Value(0.5));
+  const reduceMotion = useReduceMotion();
   useEffect(() => {
+    if (reduceMotion) {
+      opacity.setValue(0.75);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }),
@@ -19,8 +24,23 @@ export function Skeleton({ height = 16, width = '100%', radius = radii.input }: 
     );
     loop.start();
     return () => loop.stop();
-  }, [opacity]);
+  }, [opacity, reduceMotion]);
   return <Animated.View style={{ height, width, borderRadius: radius, backgroundColor: colors.skeleton, opacity }} />;
+}
+
+/** The system "reduce motion" setting, kept up to date while the app is open. */
+function useReduceMotion() {
+  const [reduce, setReduce] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((on) => alive && setReduce(on)).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce);
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
+  return reduce;
 }
 
 /** Skeleton with the same shape as Card / List item. */

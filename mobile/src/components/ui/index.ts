@@ -14,4 +14,4 @@ export { OptionSheet } from './OptionSheet';
 export { TextLink } from './TextLink';
 export { WeekCalendar } from './WeekCalendar';
 export { PickerField } from './PickerField';
-export { LiveMap } from './LiveMap';
+export { LiveMap, MapLegend } from './LiveMap';

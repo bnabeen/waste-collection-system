@@ -14,6 +14,6 @@ export type Vehicle = {
 export type MyVehicles = { home: { latitude: number; longitude: number } | null; vehicles: Vehicle[] };
 
 export const trackingApi = {
-  send: (points: GpsPoint[], tripId: string) => api<SendResult>('/tracking/positions', { method: 'POST', body: { points, tripId } }),
+  send: (points: GpsPoint[], tripId: string) => api<SendResult>('/tracking/positions', { method: 'POST', body: { points, tripId }, timeoutMs: 15_000 }),
   myVehicles: () => api<MyVehicles>('/tracking/my-vehicles'),
 };

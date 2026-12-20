@@ -22,7 +22,7 @@ export default function ResetPassword() {
 
   return (
     <Screen>
-      <AppHeader title="Reset password" subtitle="Recover access to your account." />
+      <AppHeader title="Reset password" subtitle="Get back into your account." />
       <TextField
         label="Email or phone"
         placeholder="Your registered contact"

@@ -21,7 +21,8 @@ from ...lib.authz import AuthContext, area_scope, assert_any_role, has_any_role,
 from ...lib.geo import find_zone, point_sql
 from ...lib.request_info import iso, utcnow
 from ...models import CollectionLocation, Report, ReportEvent, ReportPhoto, RoleAssignment, User
-from .categories import OPEN_STATUSES
+from ..notifications.service import notify_report, notify_staff, notify_user
+from .categories import CATEGORY_LABEL, OPEN_STATUSES
 from .photos import can_view, photo_dto
 from .priority import MISSED_RADIUS_M, MISSED_WINDOW, SCORED_STATUSES, priority, to_dto
 from .schemas import AssignIn, CloseIn, RejectIn, ReportIn, VerifyIn
@@ -179,6 +180,12 @@ def create_report(db: Session, request: Request, auth: AuthContext, data: Report
         db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="report.created", entity_type="report",
         entity_id=report.id, changes={"category": report.category, "zone": zone.code, "photos": len(photos), "locationSource": source},
     )
+    notify_staff(
+        db, organization_id=auth.organization_id, service_area_id=zone.service_area_id, kind="NEW_REPORT", title="New report to check",
+        body=f"R-{report.number:04d}: {CATEGORY_LABEL.get(report.category, report.category)} in zone {zone.code} "
+             f"({(report.waste_amount or 'unknown').lower()} amount). {report.description or ''}".strip(),
+        report_id=report.id, actor_id=auth.user_id,
+    )
     db.commit()
     return get_report(db, auth, report.id)
 
@@ -299,6 +306,7 @@ def _apply(
             public_message=public_message, internal_note=internal_note or None,
         )
     )
+    notify_report(db, report, action.upper(), public_message)
     write_audit(
         db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action=f"report.{action}", entity_type="report",
         entity_id=report.id, changes={"from": from_status, "to": to_status, **audit},
@@ -345,6 +353,11 @@ def assign_report(db: Session, request: Request, auth: AuthContext, report_id: u
         raise field_error("collectorId", "Choose an active collector who works in this ward.")
     if report.assigned_to_id == collector.id:
         raise conflict(f"{collector.display_name} is already assigned.", "NO_CHANGE")
+    notify_user(db, organization_id=report.organization_id, user_id=collector.id, kind="REPORT_ASSIGNED_TO_YOU",
+                title=f"Report R-{report.number:04d} assigned to you",
+                body=f"{CATEGORY_LABEL.get(report.category, report.category)}: {report.description or 'no description'}"
+                     + (f" Note: {data.internal_note}" if data.internal_note else ""),
+                report_id=report.id)
     return _apply(
         db, request, auth, report, action="assign", to_status="ASSIGNED", values={"assigned_to_id": collector.id},
         public_message="A collection team has been assigned.", internal_note=data.internal_note,

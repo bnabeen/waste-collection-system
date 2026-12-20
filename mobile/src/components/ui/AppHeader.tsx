@@ -6,9 +6,9 @@ import { AppText } from './AppText';
 import { Icon } from './Icon';
 
 export const APP_NAME = 'SafaiRoute';
-export const APP_TAGLINE = 'COLLECTIVE CARE';
+export const APP_TAGLINE = 'CLEAN STREETS, ON TIME';
 
-/** Logo tile + "SafaiRoute" / "COLLECTIVE CARE" (Figma 1:127). */
+/** Logo tile + "SafaiRoute" / tagline (Figma 1:127). */
 export function BrandMark() {
   return (
     <View style={styles.brand} accessible accessibilityRole="header" accessibilityLabel={`${APP_NAME}, ${APP_TAGLINE}`}>

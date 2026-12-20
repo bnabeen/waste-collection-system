@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useState, type ReactNode } from
 
 import { useLocationSharing, type SharingState } from '@/hooks/useLocationSharing';
 
-type RouteSharing = { sharing: SharingState; paused: boolean; setPaused: (paused: boolean) => void };
+type RouteSharing = { sharing: SharingState & { askForPrecise: () => Promise<void> }; paused: boolean; setPaused: (paused: boolean) => void };
 const Context = createContext<RouteSharing | null>(null);
 
 /**
