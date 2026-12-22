@@ -116,3 +116,6 @@ fieldset.form-field{border:0;padding:0;margin:0 0 16px}fieldset.form-field legen
 .send-links{display:flex;gap:6px;flex-wrap:wrap}.send-blocker{margin:0;padding:10px 12px;border-radius:8px;background:var(--amber-bg);color:var(--amber-ink)!important;font-size:13px;line-height:19px}
 .send-old{margin:0;font-size:13px;color:var(--amber-ink)!important}.send-empty{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px;border-radius:12px;background:var(--canvas)}.send-empty p{color:var(--ink)!important}
 .send-list .send-controls{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}.send-list .send-controls label{flex:1 1 260px}
+/* Add / edit vehicle: wider dialog with a map to place the depot. */
+dialog.vehicle-dialog{width:640px}.vehicle-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}.field-label{font-weight:600}.field-hint{color:var(--muted);font-size:13px;line-height:18px;margin:0}.depot-map .google-map-canvas{border-radius:8px;border:1px solid var(--border);cursor:crosshair}.depot-actions{margin-top:8px!important;justify-content:flex-start!important}
+@media (max-width:560px){.vehicle-form-grid{grid-template-columns:1fr}}

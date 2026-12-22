@@ -23,6 +23,7 @@ Team assumptions (not in the proposal; explain in the report):
 * A request is "high priority" for re-routing when its score is at least 50 of 100.
 * A vehicle is "significantly delayed" when it reaches a stop more than 15 minutes after the plan.
 * A full vehicle (load at or above 90 %) unloads at its depot before continuing, which takes 10 min.
+* A live route ends on its own one hour after its shift ends; stops not reached go back to the waiting list.
 """
 
 import json
@@ -71,6 +72,7 @@ GPS_FRESH = timedelta(minutes=30)
 LIVE_POSITION = timedelta(minutes=10)
 DEFAULT_SHIFT = timedelta(hours=8)
 MAX_SHIFT = timedelta(hours=16)
+SHIFT_GRACE = timedelta(hours=1)  # a live route ends on its own this long after its shift (team assumption)
 DEFAULT_BLOCKAGE_RADIUS_M = 50
 PLANNABLE_REPORTS = ("VERIFIED", "ASSIGNED")
 
@@ -403,6 +405,7 @@ def plan_route(db: Session, request: Request, auth: AuthContext, data: PlanIn) -
         raise field_error("vehicleId", "This vehicle is not available (maintenance or out of service).")
     if vehicle.driver_id is None:
         raise field_error("vehicleId", "This vehicle has no driver. Assign a driver first.")
+    end_expired_routes(db, auth.organization_id)
     live = db.scalar(select(Route).where(Route.vehicle_id == vehicle.id, Route.status.in_(LIVE)))
     if live:
         raise conflict(f"This vehicle is already on route {route_ref(live)}.", "VEHICLE_ON_ROUTE")
@@ -459,6 +462,7 @@ def publish_route(db: Session, request: Request, auth: AuthContext, route_id: uu
                   driver_id: uuid.UUID | None = None) -> dict:
     """Send a proposal to its driver. `driver_id` lets staff hand today's route to another collector of the ward
     (the truck's usual driver stays recorded on the vehicle)."""
+    end_expired_routes(db, auth.organization_id)
     route = _lock(db, auth, route_id)
     _staff_only(auth, route)
     _check_version(route, expected_version)
@@ -531,6 +535,35 @@ def cancel_route(db: Session, request: Request, auth: AuthContext, route_id: uui
                 entity_id=route.id, changes={"from": route.status, "pendingStops": len(pending)})
     db.commit()
     return get_route(db, auth, route.id)
+
+
+def end_expired_routes(db: Session, organization_id: uuid.UUID) -> None:
+    """End live routes whose shift is over (plus SHIFT_GRACE). Without this a route left open overnight stays
+    "live": it keeps the driver and truck busy (no new route can be sent to them), new requests assigned to
+    the driver are re-planned into it and fall out again because the shift is over, and the driver's app
+    shows an old route with no stops. Requests not collected go back to the waiting list. Commits if it
+    ended any route; called before reading or changing routes."""
+    expired = db.scalars(select(Route).where(Route.organization_id == organization_id, Route.status.in_(LIVE),
+                                             Route.shift_end < utcnow() - SHIFT_GRACE)
+                         .with_for_update(of=Route, skip_locked=True)).unique().all()
+    for route in expired:
+        stops = _current_stops(db, route.id)
+        left = [s for s in stops if s.status in ("PENDING", "ARRIVED")]
+        worked = any(s.status in ("COMPLETED", "SKIPPED") for s in stops)
+        _release(db, left)
+        _report_step(db, None, _report_ids(left), event_type="ROUTE_DEFERRED",
+                     message="The collection route ended before reaching this. It will be added to the next route.")
+        _bump(db, route, status="COMPLETED" if worked else "CANCELLED", completed_at=func.now())
+        notify_staff(
+            db, organization_id=route.organization_id, service_area_id=route.service_area_id, kind="ROUTE_DONE",
+            title=f"Route {route_ref(route)} ended with its shift",
+            body=(f"{len(left)} stop{'s' if len(left) != 1 else ''} not reached went back to the waiting list." if left
+                  else "Its shift is over, so the driver and truck are free for a new route."),
+            route_id=route.id,
+        )
+        log.info("route %s ended at shift end (%d stops not reached)", route_ref(route), len(left))
+    if expired:
+        db.commit()
 
 
 def _release(db: Session, stops: list[RouteStop]) -> None:
@@ -779,7 +812,10 @@ def reoptimize(db: Session, route: Route, reason: str, *, actor_id: uuid.UUID | 
                     title=f"Route {route_ref(route)} changed", body=f"{REASON_LABEL[reason]}: {len(plan.stops)} stop{'s' if len(plan.stops) != 1 else ''} left in the new order. "
                     "Check the Route tab before the next stop.", route_id=route.id)
     db.flush()
-    return {"revision": new_revision, "stops": len(plan.stops), "unassigned": len(plan.unassigned), "summary": summary}
+    if live:
+        _finish_if_done(db, route)  # nothing left to collect (e.g. the shift is over): the route ends, it does not stay live and empty
+    return {"revision": new_revision, "stops": len(plan.stops), "unassigned": len(plan.unassigned), "summary": summary,
+            "left": [k for u in plan.unassigned for k in u["items"]]}
 
 
 def _evaluate_order(start: tuple[float, float], clusters: list[clustering.Cluster], horizon_s: float) -> Plan:
@@ -998,6 +1034,7 @@ def on_report_verified(db: Session, request: Request, auth: AuthContext, report_
     demand = next(iter(_report_demands(db, report.organization_id, report.service_area_id, [report.id])), None)
     if demand is None or demand.priority < HIGH_PRIORITY_SCORE:
         return None
+    end_expired_routes(db, report.organization_id)
     routes = db.scalars(select(Route).where(Route.service_area_id == report.service_area_id, Route.status.in_(LIVE)).with_for_update(of=Route)).unique().all()
     best, best_d = None, None
     for r in routes:
@@ -1031,7 +1068,9 @@ def on_report_assigned(db: Session, request: Request, auth: AuthContext, report_
         return {"added": False, "reason": "NOT_ASSIGNED", "message": None}
     name = report.assigned_to.display_name if report.assigned_to else "The collector"
     on = route_of_reports(db, [report.id]).get(report.id)
-    if on is not None:
+    if on is None:
+        end_expired_routes(db, report.organization_id)
+    else:
         return {"added": False, "reason": "ALREADY_ON_ROUTE", "route": {"id": on["id"], "reference": on["reference"]},
                 "message": f"It is already on route {on['reference']}."}
     route = db.scalar(select(Route).where(Route.driver_id == report.assigned_to_id, Route.status.in_(LIVE)).with_for_update(of=Route))
@@ -1050,6 +1089,9 @@ def on_report_assigned(db: Session, request: Request, auth: AuthContext, report_
     write_audit(db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="route.reoptimized", entity_type="route",
                 entity_id=route.id, changes={"reason": "REPORT_ASSIGNED", "report": str(report.id)})
     db.commit()
+    if demand.key in result["left"]:
+        return {"added": False, "reason": "ROUTE_FULL", "route": {"id": str(route.id), "reference": route_ref(route)},
+                "message": f"Route {route_ref(route)} cannot reach it before its shift ends or has no room left. Plan another route to send it."}
     return {"added": True, "reason": "ADDED", "route": {"id": str(route.id), "reference": route_ref(route)}, "summary": result["summary"],
             "message": f"Added to {name}\u2019s route {route_ref(route)}. It is on their phone now."}
 
@@ -1059,6 +1101,10 @@ def check_delay(db: Session, collector_id: uuid.UUID) -> None:
     re-plan the rest of the route (stage 5: "significant collection delay")."""
     route = db.scalar(select(Route).where(Route.driver_id == collector_id, Route.status == "IN_PROGRESS").with_for_update(of=Route))
     if route is None:
+        return
+    if route.shift_end < utcnow() - SHIFT_GRACE:
+        db.rollback()
+        end_expired_routes(db, route.organization_id)
         return
     stops = _current_stops(db, route.id)
     if any(s.status == "ARRIVED" for s in stops):
@@ -1120,6 +1166,7 @@ def _summary(route: Route, stops: list[RouteStop]) -> dict:
 
 def list_routes(db: Session, auth: AuthContext, service_area_id: uuid.UUID | None, status: str | None, limit: int) -> list[dict]:
     assert_any_role(auth, STAFF)
+    end_expired_routes(db, auth.organization_id)
     query = select(Route).where(Route.organization_id == auth.organization_id).order_by(Route.created_at.desc()).limit(limit)
     scope = area_scope(auth, STAFF)
     if scope != "ALL":
@@ -1205,6 +1252,7 @@ def my_route(db: Session, auth: AuthContext) -> dict | None:
     """Driver: their live route (published or in progress). With none, the route they completed today
     (Asia/Kathmandu), so the app can still show the finished shift and its history."""
     assert_any_role(auth, ["COLLECTOR"])
+    end_expired_routes(db, auth.organization_id)
     route = db.scalar(select(Route).where(Route.driver_id == auth.user_id, Route.status.in_(LIVE)))
     if route is None:
         today_start = datetime.now(KATHMANDU).replace(hour=0, minute=0, second=0, microsecond=0)

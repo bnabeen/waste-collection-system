@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Brand, Button, Card } from './components';
-import { InvitePage, LoginPage } from './auth';
+import { LoginPage } from './auth';
 import { ApiError, authApi, isStaffAdmin, type ApiUser } from './http';
 import { UsersPage } from './users';
 import { ZonesPanel } from './zones';
@@ -12,6 +12,7 @@ import { SchedulesPanel } from './schedules';
 import { VehiclesPanel } from './fleet';
 import { HomePage } from './home';
 import { NotificationBell } from './notifications';
+import { SHOW_PICKUP_SCHEDULE } from './features';
 
 /**
  * Pages in the order of a working day: check reports, plan routes, follow the trucks.
@@ -20,31 +21,28 @@ import { NotificationBell } from './notifications';
 type PageKey = 'home' | 'reports' | 'routes' | 'live' | 'schedule' | 'users' | 'areas';
 type PageDef = { key: PageKey; label: string; path: string; group: 'day' | 'setup'; description: string; icon: ReactNode };
 const svg = (d: ReactNode) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>;
-const PAGES: PageDef[] = [
+const PAGES: PageDef[] = ([
   { key: 'home', label: 'Home', path: '/', group: 'day', description: '', icon: svg(<><path d="M4 11 12 4l8 7" /><path d="M6 10v9h12v-9" /><path d="M10 19v-5h4v5" /></>) },
   { key: 'reports', label: 'Reports', path: '/reports', group: 'day', description: 'Problems residents sent from the app. Check each one, then send a collector or add it to a route.', icon: svg(<><path d="M6 3h9l3 3v15H6z" /><path d="M9 10h6M9 14h6M9 18h3" /></>) },
   { key: 'routes', label: 'Routes', path: '/routes', group: 'day', description: 'Make a route for one truck from the checked reports, then send it to the driver’s phone.', icon: svg(<><circle cx="6" cy="18" r="2" /><circle cx="18" cy="6" r="2" /><path d="M8 18h7a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7" /></>) },
   { key: 'live', label: 'Live trucks', path: '/live', group: 'day', description: 'Where each truck is now, and your list of trucks: what each carries, who drives it and where it starts the day.', icon: svg(<><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7" /><circle cx="7" cy="17.5" r="1.8" /><circle cx="17" cy="17.5" r="1.8" /></>) },
   { key: 'schedule', label: 'Pickup schedule', path: '/schedule', group: 'setup', description: 'Which days the truck comes to each zone. Residents see these days in the app and are told when they change.', icon: svg(<><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" /></>) },
-  { key: 'users', label: 'People', path: '/users', group: 'setup', description: 'Residents, collectors and office staff. Invite new staff and change what they can do.', icon: svg(<><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><path d="M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 6" /></>) },
+  { key: 'users', label: 'People', path: '/users', group: 'setup', description: 'Residents, collectors and office staff. Add accounts with a password, and change what each person can do.', icon: svg(<><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><path d="M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 6" /></>) },
   { key: 'areas', label: 'Wards & zones', path: '/areas', group: 'setup', description: 'The places you collect from. Each ward is split into zones, and every resident belongs to the zone around their home.', icon: svg(<><path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2z" /><path d="M9 4v14M15 6v14" /></>) },
-];
+] as PageDef[]).filter(p => p.key !== 'schedule' || SHOW_PICKUP_SCHEDULE);
 const GROUPS: { key: PageDef['group']; label: string | null }[] = [{ key: 'day', label: null }, { key: 'setup', label: 'Set up' }];
 
-/** Session gate: invitation links are public; everything else needs an admin or supervisor session. */
+/** Session gate: every page needs an admin or supervisor session. */
 export default function App() {
-  const location = useLocation();
   const [me, setMe] = useState<ApiUser | null | undefined>(undefined);
   const [authError, setAuthError] = useState('');
-  const isInvite = location.pathname.startsWith('/invite/');
   const check = () => {
     setAuthError('');
     authApi.me().then(setMe).catch(e => { if (e instanceof ApiError && e.status === 401) setMe(null); else setAuthError(e instanceof ApiError ? e.message : 'SafaiRoute could not reach the server. Check that the API is running, then try again.'); });
   };
-  useEffect(() => { if (!isInvite) check(); }, [isInvite]);
+  useEffect(() => { check(); }, []);
   useEffect(() => { const expired = () => setMe(null); window.addEventListener('auth:expired', expired); return () => window.removeEventListener('auth:expired', expired); }, []);
 
-  if (isInvite) return <Routes><Route path="/invite/:token" element={<InvitePage />} /></Routes>;
   if (authError) return <main id="main" className="auth-page"><Card className="auth-card"><Brand /><h1>Can’t connect</h1><p role="alert">{authError}</p><Button primary onClick={check}>Try again</Button></Card></main>;
   if (me === undefined) return <main id="main" className="auth-page"><p role="status">Checking your session…</p></main>;
   if (!me || !isStaffAdmin(me)) return <LoginPage onSignedIn={setMe} notice={me ? 'This portal is for administrators and supervisors.' : undefined} />;
@@ -117,7 +115,8 @@ function Workspace({ me, signOut }: { me: ApiUser; signOut: () => Promise<void> 
         <Routes>
           {PAGES.map(p => <Route key={p.key} path={p.path} element={content[p.key]} />)}
           <Route path="/settings" element={<Navigate to="/areas" replace />} />
-          <Route path="/collections" element={<Navigate to="/schedule" replace />} />
+          <Route path="/collections" element={<Navigate to={SHOW_PICKUP_SCHEDULE ? '/schedule' : '/'} replace />} />
+          {!SHOW_PICKUP_SCHEDULE && <Route path="/schedule" element={<Navigate to="/" replace />} />}
           <Route path="/vehicles" element={<Navigate to="/live?tab=trucks" replace />} />
           <Route path="*" element={<Card className="detail"><h1>Page not found</h1><p>This address doesn’t match any page.</p><Link className="button primary" to="/">Go to Home</Link></Card>} />
         </Routes>

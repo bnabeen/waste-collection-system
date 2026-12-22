@@ -110,15 +110,25 @@ def _check_area(db: Session, auth: AuthContext, service_area_id: uuid.UUID) -> N
         raise forbidden("You can only manage vehicles of your own wards.")
 
 
-def _check_driver(db: Session, auth: AuthContext, driver_id: uuid.UUID, service_area_id: uuid.UUID, vehicle_id: uuid.UUID | None) -> None:
+def _check_driver(db: Session, auth: AuthContext, driver_id: uuid.UUID, service_area_id: uuid.UUID, vehicle_id: uuid.UUID | None) -> str | None:
+    """Checks the driver may drive in this ward. If they drive another truck they move here: answers its registration."""
     driver = db.scalar(
         select(User).where(User.id == driver_id, User.organization_id == auth.organization_id, User.status == "ACTIVE", _collector_in(service_area_id))
     )
     if driver is None:
         raise field_error("driverId", "Choose an active collector who works in this ward.")
     other = db.scalar(select(Vehicle).where(Vehicle.driver_id == driver_id, Vehicle.id != vehicle_id) if vehicle_id else select(Vehicle).where(Vehicle.driver_id == driver_id))
-    if other is not None:
-        raise field_error("driverId", f"{driver.display_name} already drives {other.registration_number}. Remove them from it first.")
+    if other is None:
+        return None
+    # A collector drives one truck at a time. Choosing one who drives another truck moves them here and leaves
+    # that truck without a driver, unless they are out on a route with it now.
+    live = _live_routes(db, [other.id]).get(other.id)
+    if live:
+        raise field_error("driverId", f"{driver.display_name} is out on route RT-{live.number:04d} with {other.registration_number}. "
+                                      "Choose another collector, or wait until that route ends.")
+    db.execute(update(Vehicle).where(Vehicle.id == other.id).values(driver_id=None, version=Vehicle.version + 1, updated_at=func.now()))
+    db.flush()
+    return other.registration_number
 
 
 def _check_registration(db: Session, auth: AuthContext, registration: str, vehicle_id: uuid.UUID | None) -> None:
@@ -133,8 +143,7 @@ def create_vehicle(db: Session, request: Request, auth: AuthContext, data: Vehic
     assert_any_role(auth, STAFF)
     _check_area(db, auth, data.service_area_id)
     _check_registration(db, auth, data.registration_number, None)
-    if data.driver_id:
-        _check_driver(db, auth, data.driver_id, data.service_area_id, None)
+    moved_from = _check_driver(db, auth, data.driver_id, data.service_area_id, None) if data.driver_id else None
     vehicle = Vehicle(
         organization_id=auth.organization_id, service_area_id=data.service_area_id, registration_number=data.registration_number,
         label=data.label, capacity_kg=data.capacity_kg, status=data.status, driver_id=data.driver_id,
@@ -144,7 +153,8 @@ def create_vehicle(db: Session, request: Request, auth: AuthContext, data: Vehic
     db.flush()
     write_audit(
         db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="vehicle.created", entity_type="vehicle",
-        entity_id=vehicle.id, changes={"registration": data.registration_number, "capacityKg": data.capacity_kg},
+        entity_id=vehicle.id, changes={"registration": data.registration_number, "capacityKg": data.capacity_kg}
+        | ({"driverMovedFrom": moved_from} if moved_from else {}),
     )
     db.commit()
     return get_vehicle(db, auth, vehicle.id)
@@ -174,8 +184,11 @@ def update_vehicle(db: Session, request: Request, auth: AuthContext, vehicle_id:
     for name in ("label", "capacity_kg", "status"):
         if name in sent and getattr(data, name) is not None:
             values[name] = getattr(data, name)
+    moved_from = None
     if "driver_id" in sent:
-        if data.driver_id:
+        if data.driver_id and data.driver_id != vehicle.driver_id:
+            moved_from = _check_driver(db, auth, data.driver_id, area_id, vehicle.id)
+        elif data.driver_id:
             _check_driver(db, auth, data.driver_id, area_id, vehicle.id)
         values["driver_id"] = data.driver_id
     elif area_id != vehicle.service_area_id and vehicle.driver_id:
@@ -193,7 +206,8 @@ def update_vehicle(db: Session, request: Request, auth: AuthContext, vehicle_id:
         raise conflict("This vehicle was changed by someone else. Reload and try again.", "VERSION_CONFLICT")
     write_audit(
         db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="vehicle.updated", entity_type="vehicle",
-        entity_id=vehicle.id, changes={k: (str(v) if isinstance(v, uuid.UUID) else v) for k, v in values.items() if k != "depot"} | ({"depot": "changed"} if "depot" in values else {}),
+        entity_id=vehicle.id, changes={k: (str(v) if isinstance(v, uuid.UUID) else v) for k, v in values.items() if k != "depot"} | ({"depot": "changed"} if "depot" in values else {})
+        | ({"driverMovedFrom": moved_from} if moved_from else {}),
     )
     db.commit()
     db.expire_all()

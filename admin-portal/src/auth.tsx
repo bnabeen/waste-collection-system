@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
 import { Brand, Button, Card } from './components';
-import { ApiError, authApi, errorText, isStaffAdmin, roleLabel, type ApiUser } from './http';
+import { ApiError, authApi, errorText, isStaffAdmin, type ApiUser } from './http';
 
 function AuthShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return <main id="main" className="auth-page" tabIndex={-1}><Card className="auth-card"><Brand /><div><h1>{title}</h1><p className="description">{subtitle}</p></div>{children}</Card></main>;
@@ -36,40 +35,5 @@ export function LoginPage({ onSignedIn, notice }: { onSignedIn: (user: ApiUser) 
     <div className="form-field"><label htmlFor="login-password">Password</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <Button type="submit" primary disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
-  </form></AuthShell>;
-}
-
-/** /invite/:token — staff set their password from the link an administrator shared. */
-export function InvitePage() {
-  const { token = '' } = useParams();
-  const [info, setInfo] = useState<Awaited<ReturnType<typeof authApi.invitation>> | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<ApiUser | null>(null);
-  useEffect(() => { document.title = 'Accept invitation · SafaiRoute Admin'; authApi.invitation(token).then(setInfo).catch(e => setLoadError(errorText(e))); }, [token]);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
-    if (password !== confirm) { setError('Passwords do not match.'); return; }
-    setBusy(true); setError('');
-    try { setDone(await authApi.acceptInvitation(token, password)); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
-  }
-
-  if (loadError) return <AuthShell title="Invitation" subtitle="Set up your staff account."><p className="form-error" role="alert">{loadError}</p><Link to="/">Go to sign in</Link></AuthShell>;
-  if (!info) return <AuthShell title="Invitation" subtitle="Set up your staff account."><p role="status">Checking invitation…</p></AuthShell>;
-  if (done) {
-    const portal = isStaffAdmin(done);
-    return <AuthShell title="Account ready" subtitle={`Welcome, ${done.displayName}.`}><p>{portal ? 'You can now sign in to SafaiRoute Admin.' : `Sign in to the SafaiRoute app with ${done.email} and your new password.`}</p>{portal && <Link className="button primary" to="/">Go to sign in</Link>}</AuthShell>;
-  }
-  return <AuthShell title="Accept invitation" subtitle={`${info.displayName} · ${roleLabel[info.role]}${info.serviceArea ? ` · ${info.serviceArea}` : ''}`}><form className="auth-form" onSubmit={submit}>
-    <div className="form-field"><label htmlFor="invite-email">Email</label><input id="invite-email" type="email" value={info.email} readOnly /></div>
-    <div className="form-field"><label htmlFor="invite-password">New password</label><input id="invite-password" type="password" autoComplete="new-password" minLength={8} required value={password} onChange={e => setPassword(e.target.value)} /></div>
-    <div className="form-field"><label htmlFor="invite-confirm">Confirm password</label><input id="invite-confirm" type="password" autoComplete="new-password" required value={confirm} onChange={e => setConfirm(e.target.value)} /></div>
-    {error && <p className="form-error" role="alert">{error}</p>}
-    <Button type="submit" primary disabled={busy}>{busy ? 'Saving…' : 'Set password'}</Button>
   </form></AuthShell>;
 }

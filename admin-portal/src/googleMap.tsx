@@ -52,6 +52,8 @@ type MapProps = {
   focus?: LngLat | null;
   /** Fewer controls and one-finger/scroll-wheel zoom without Ctrl, for dashboard maps. */
   simple?: boolean;
+  /** Called with the clicked point when the user clicks the map (not a clickable shape), e.g. to place a pin. */
+  onPick?: (at: LngLat) => void;
 };
 
 /**
@@ -68,18 +70,26 @@ class MapBoundary extends Component<{ fallback: ReactNode; children: ReactNode }
 export function GoogleMap(props: MapProps) {
   const { label, fit, shapes, height = 400, className = '', focus } = props;
   return <MapBoundary fallback={<section className={`google-map ${className}`} aria-label={label}>
-    <OsmMap fit={fit} shapes={shapes} height={height} focus={focus} />
+    <OsmMap fit={fit} shapes={shapes} height={height} focus={focus} onPick={props.onPick} />
     <p className="map-fallback-note">OpenStreetMap (Google Maps is unavailable right now)</p>
   </section>}>
     <GoogleMapInner {...props} />
   </MapBoundary>;
 }
 
-function GoogleMapInner({ label, fit, shapes, height = 400, className = '', focus, simple }: MapProps) {
+function GoogleMapInner({ label, fit, shapes, height = 400, className = '', focus, simple, onPick }: MapProps) {
   const box = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<google.maps.Map | null>(null);
   const [status, setStatus] = useState<Status>(KEY ? 'loading' : 'nokey');
   const fitted = useRef(false);
+  const pick = useRef(onPick);
+  useEffect(() => { pick.current = onPick; }, [onPick]);
+
+  useEffect(() => {
+    if (!map) return;
+    const listener = map.addListener('click', (e: google.maps.MapMouseEvent) => { if (e.latLng && pick.current) pick.current([e.latLng.lng(), e.latLng.lat()]); });
+    return () => listener.remove();
+  }, [map]);
 
   useEffect(() => {
     if (!KEY || !box.current) return;
@@ -182,7 +192,7 @@ function GoogleMapInner({ label, fit, shapes, height = 400, className = '', focu
   const fallback = status === 'nokey' || status === 'error';
   return <section className={`google-map ${className}`} aria-label={label}>
     {fallback ? <>
-      <OsmMap fit={fit} shapes={shapes} height={height} focus={focus} />
+      <OsmMap fit={fit} shapes={shapes} height={height} focus={focus} onPick={onPick} />
       <p className="map-fallback-note" title={status === 'nokey' ? 'Set VITE_GOOGLE_MAPS_API_KEY in admin-portal/.env.local and restart the dev server.' : 'The key was rejected or its daily limit was reached.'}>
         {status === 'nokey' ? 'OpenStreetMap (no Google Maps key set)' : 'OpenStreetMap (Google Maps is unavailable right now)'}
       </p>

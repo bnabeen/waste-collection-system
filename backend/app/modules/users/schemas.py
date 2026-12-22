@@ -1,9 +1,11 @@
 import uuid
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from ...schemas import CamelModel, Email, Text
+from ...errors import field_error
+from ...schemas import CamelModel, Email, Phone, Text
+from ..auth.schemas import Password
 
 RoleCode = Literal["RESIDENT", "COLLECTOR", "SUPERVISOR", "ADMIN"]
 StaffRole = Literal["COLLECTOR", "SUPERVISOR", "ADMIN"]
@@ -21,11 +23,27 @@ class VersionIn(CamelModel):
     expected_version: Version
 
 
-class InviteIn(CamelModel):
+class CreateUserIn(CamelModel):
+    """An administrator makes an account that can sign in at once with the password they set
+    (staff invitation links were dropped on 2026-12-22 as impractical for the municipality)."""
+
     display_name: Text(2, 120, "Enter a name.")
-    email: Email
-    role: StaffRole
+    email: Email | None = None
+    phone: Phone | None = None
+    role: RoleCode
     service_area_id: uuid.UUID | None
+    password: Password
+
+    @model_validator(mode="after")
+    def _contact(self):
+        if not self.email and not self.phone:
+            raise field_error("phone", "Enter a phone number or an email to sign in with.")
+        return self
+
+
+class SetPasswordIn(CamelModel):
+    password: Password
+    expected_version: Version
 
 
 def scope_for(role: str, service_area_id: uuid.UUID | None) -> tuple[str, uuid.UUID | None] | None:
