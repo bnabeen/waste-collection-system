@@ -1,4 +1,5 @@
-"""User administration: list, invite staff, change access, suspend and reactivate.
+"""User administration: list, create accounts with a starting password, set a new password, change access,
+suspend and reactivate.
 
 Rules kept from the design:
 - an administrator cannot change their own access or status,
@@ -8,22 +9,19 @@ Rules kept from the design:
 """
 
 import uuid
-from datetime import timedelta
-
 from fastapi import Request
 from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from ...config import get_settings
 from ...errors import AppError, conflict, forbidden, not_found
 from ...lib.audit import write_audit
 from ...lib.authz import AuthContext, area_scope
 from ...lib.request_info import iso, utcnow
-from ...lib.security import new_token
+from ...lib.security import hash_password
 from ...models import Invitation, RoleAssignment, ServiceArea, User
 from ..auth.session import revoke_all_sessions
 from .dto import to_user_dto
-from .schemas import InviteIn, UpdateAccessIn, scope_for
+from .schemas import CreateUserIn, SetPasswordIn, UpdateAccessIn, scope_for
 
 
 def _invalid_area() -> AppError:
@@ -197,76 +195,45 @@ def set_status(db: Session, request: Request, auth: AuthContext, user_id: uuid.U
     return to_user_dto(user)
 
 
-def _invite_url(token: str) -> str:
-    return f"{get_settings().admin_portal_url.rstrip('/')}/invite/{token}"
-
-
-def _new_invitation(db: Session, auth: AuthContext, user: User, email: str, role: str, area_id: uuid.UUID | None):
-    token, token_hash = new_token()
-    expires_at = utcnow() + timedelta(hours=get_settings().invitation_ttl_hours)
-    db.add(
-        Invitation(
-            organization_id=auth.organization_id,
-            user_id=user.id,
-            email=email,
-            role=role,
-            service_area_id=area_id,
-            token_hash=token_hash,
-            expires_at=expires_at,
-            invited_by_id=auth.user_id,
-        )
-    )
-    return token, expires_at
-
-
-def invite_staff(db: Session, request: Request, auth: AuthContext, data: InviteIn) -> dict:
-    """POST /staff-invitations: create an INVITED account and a single-use link.
-
-    Email delivery comes with the notifications module; until then the link is returned to the
-    administrator to pass on."""
+def create_user(db: Session, request: Request, auth: AuthContext, data: CreateUserIn) -> dict:
+    """POST /users: an ACTIVE account with the starting password the administrator chose. The person signs in
+    with their phone or email and this password, on the portal (staff) or in the app (collectors, residents)."""
     scope_kind, area_id = _scope_or_error(db, auth, data.role, data.service_area_id)
-    if db.scalar(select(User.id).where(User.organization_id == auth.organization_id, User.email == data.email)):
+    if data.phone and db.scalar(select(User.id).where(User.organization_id == auth.organization_id, User.phone == data.phone)):
+        raise conflict("An account with this phone number already exists.", "ACCOUNT_EXISTS")
+    if data.email and db.scalar(select(User.id).where(User.organization_id == auth.organization_id, User.email == data.email)):
         raise conflict("An account with this email already exists.", "ACCOUNT_EXISTS")
-
     user = User(
         organization_id=auth.organization_id,
         display_name=data.display_name,
         email=data.email,
-        status="INVITED",
+        phone=data.phone,
+        password_hash=hash_password(data.password),
+        status="ACTIVE",
         role_assignments=[RoleAssignment(role=data.role, scope_kind=scope_kind, service_area_id=area_id)],
     )
     db.add(user)
     db.flush()
-    token, expires_at = _new_invitation(db, auth, user, data.email, data.role, area_id)
     write_audit(
-        db,
-        request,
-        organization_id=auth.organization_id,
-        actor_id=auth.user_id,
-        action="user.invited",
-        entity_type="user",
-        entity_id=user.id,
-        changes={"role": data.role, "serviceAreaId": str(area_id) if area_id else None},
+        db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="user.created", entity_type="user",
+        entity_id=user.id, changes={"role": data.role, "serviceAreaId": str(area_id) if area_id else None},
     )
     db.commit()
-    return {"user": to_user_dto(user), "inviteUrl": _invite_url(token), "expiresAt": iso(expires_at)}
+    return to_user_dto(user)
 
 
-def reissue_invitation(db: Session, request: Request, auth: AuthContext, user_id: uuid.UUID) -> dict:
-    """POST /users/{id}/invitations: a new link; earlier links stop working."""
-    user = db.scalar(select(User).where(User.id == user_id, User.organization_id == auth.organization_id))
-    if user is None:
-        raise not_found("User not found.")
-    if user.status != "INVITED" or not user.email:
-        raise conflict("Only pending invitations can be re-sent.", "INVALID_STATE")
-    if not user.role_assignments:
-        raise conflict("This invitation has no role.", "INVALID_STATE")
-    assignment = user.role_assignments[0]
-
-    db.execute(
-        update(Invitation).where(Invitation.user_id == user_id, Invitation.accepted_at.is_(None)).values(expires_at=utcnow())
-    )
-    token, expires_at = _new_invitation(db, auth, user, user.email, assignment.role, assignment.service_area_id)
-    write_audit(db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="user.invitation_reissued", entity_type="user", entity_id=user_id)
+def set_password(db: Session, request: Request, auth: AuthContext, user_id: uuid.UUID, data: SetPasswordIn) -> dict:
+    """POST /users/{id}/password: the administrator gives someone a new password (there is no self-service
+    reset yet, as it needs SMS or email). An account still waiting from the old invitation flow becomes
+    active. The person is signed out everywhere and signs in with the new password."""
+    if user_id == auth.user_id:
+        raise forbidden("Change your own password from your account, not here.")
+    user = _load_for_update(db, auth, user_id, data.expected_version)
+    status = "ACTIVE" if user.status == "INVITED" else user.status
+    _bump_version(db, user, data.expected_version, password_hash=hash_password(data.password), status=status)
+    db.execute(update(Invitation).where(Invitation.user_id == user_id, Invitation.accepted_at.is_(None)).values(expires_at=utcnow()))
+    revoke_all_sessions(db, user_id)
+    write_audit(db, request, organization_id=auth.organization_id, actor_id=auth.user_id, action="user.password_set", entity_type="user", entity_id=user_id)
     db.commit()
-    return {"user": to_user_dto(user), "inviteUrl": _invite_url(token), "expiresAt": iso(expires_at)}
+    db.refresh(user)
+    return to_user_dto(user)

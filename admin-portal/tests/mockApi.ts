@@ -162,11 +162,18 @@ export async function mockApi(page: Page) {
       const items = users.filter(u => (!status || u.status === status) && (!q || u.displayName.toLowerCase().includes(q))).map(withRoles);
       return json(route, { items, nextCursor: null });
     }
-    if (path === '/staff-invitations') {
-      const created = user(`b0000000-0000-4000-8000-00000000000${users.length}`, body.displayName, body.email, null, body.role, areas.findIndex(a => a.id === body.serviceAreaId), 'INVITED');
+    if (path === '/users' && req.method() === 'POST') {
+      if (users.some(u => (body.phone && u.phone === body.phone) || (body.email && u.email === body.email))) return json(route, { error: { code: 'ACCOUNT_EXISTS', message: 'An account with this phone number already exists.' } }, 409);
+      const created = user(`b0000000-0000-4000-8000-00000000000${users.length}`, body.displayName, body.email, body.phone, body.role, areas.findIndex(a => a.id === body.serviceAreaId));
       if (body.serviceAreaId === null) created.serviceArea = null;
       users.unshift(created);
-      return json(route, { user: withRoles(created), inviteUrl: 'http://127.0.0.1:5173/invite/test-token-0123456789abcdef', expiresAt: '2026-12-10T06:00:00Z' }, 201);
+      return json(route, { user: withRoles(created) }, 201);
+    }
+    const pw = /^\/users\/([^/]+)\/password$/.exec(path);
+    if (pw) {
+      const target = users.find(u => u.id === pw[1])!;
+      Object.assign(target, { status: target.status === 'INVITED' ? 'ACTIVE' : target.status, version: target.version + 1 });
+      return json(route, { user: withRoles(target) });
     }
     if (path === '/zones' && req.method() === 'GET') return json(route, { items: zones });
     if (path === '/collection-locations') return json(route, { items: locations });

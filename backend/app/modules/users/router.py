@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ...db import get_db
 from ...lib.authz import CurrentUser, assert_any_role
 from . import service
-from .schemas import InviteIn, RoleCode, UpdateAccessIn, UserStatus, VersionIn
+from .schemas import CreateUserIn, RoleCode, SetPasswordIn, UpdateAccessIn, UserStatus, VersionIn
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
@@ -56,14 +56,15 @@ def reactivate(user_id: uuid.UUID, body: VersionIn, request: Request, auth: Curr
     return {"user": service.set_status(db, request, auth, user_id, body.expected_version, "ACTIVE")}
 
 
-@router.post("/users/{user_id}/invitations", status_code=201)
-def reissue_invitation(user_id: uuid.UUID, request: Request, auth: CurrentUser, db: Db):
+@router.post("/users", status_code=201)
+def create_user(body: CreateUserIn, request: Request, auth: CurrentUser, db: Db):
+    """Create an account of any role with a starting password; it can sign in at once."""
     assert_any_role(auth, ["ADMIN"])
-    return service.reissue_invitation(db, request, auth, user_id)
+    return {"user": service.create_user(db, request, auth, body)}
 
 
-@router.post("/staff-invitations", status_code=201)
-def invite_staff(body: InviteIn, request: Request, auth: CurrentUser, db: Db):
-    """Create a collector, supervisor or admin account and a 72-hour invitation link."""
+@router.post("/users/{user_id}/password")
+def set_password(user_id: uuid.UUID, body: SetPasswordIn, request: Request, auth: CurrentUser, db: Db):
+    """Give someone a new password (signs them out everywhere)."""
     assert_any_role(auth, ["ADMIN"])
-    return service.invite_staff(db, request, auth, body)
+    return {"user": service.set_password(db, request, auth, user_id, body)}

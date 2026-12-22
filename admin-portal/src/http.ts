@@ -74,11 +74,8 @@ export const authApi = {
   me: () => api<{ user: ApiUser }>('/me').then(r => r.user),
   login: (identifier: string, password: string) => api<{ user: ApiUser }>('/auth/login', { method: 'POST', body: { identifier, password, client: 'web' } }).then(r => r.user),
   logout: () => api<void>('/auth/logout', { method: 'POST' }),
-  invitation: (token: string) => api<{ invitation: { email: string; displayName: string; role: RoleCode; serviceArea: string | null; expiresAt: string } }>(`/invitations/${encodeURIComponent(token)}`).then(r => r.invitation),
-  acceptInvitation: (token: string, password: string) => api<{ user: ApiUser }>(`/invitations/${encodeURIComponent(token)}/accept`, { method: 'POST', body: { password } }).then(r => r.user),
 };
 
-export type InviteResult = { user: ApiUser; inviteUrl: string; expiresAt: string };
 
 export const usersApi = {
   serviceAreas: () => api<{ items: AreaRef[] }>('/service-areas').then(r => r.items),
@@ -98,8 +95,12 @@ export const usersApi = {
     } while (cursor && items.length < 1000);
     return items;
   },
-  invite: (body: { displayName: string; email: string; role: Exclude<RoleCode, 'RESIDENT'>; serviceAreaId: string | null }) => api<InviteResult>('/staff-invitations', { method: 'POST', body }),
-  reissueInvite: (id: string) => api<InviteResult>(`/users/${id}/invitations`, { method: 'POST' }),
+  /** An account that can sign in at once with the starting password (POST /users). Phone or email is needed. */
+  create: (body: { displayName: string; phone: string | null; email: string | null; role: RoleCode; serviceAreaId: string | null; password: string }) =>
+    api<{ user: ApiUser }>('/users', { method: 'POST', body }).then(r => r.user),
+  /** A new password chosen by the administrator; the person is signed out everywhere (POST /users/{id}/password). */
+  setPassword: (id: string, password: string, expectedVersion: number) =>
+    api<{ user: ApiUser }>(`/users/${id}/password`, { method: 'POST', body: { password, expectedVersion } }).then(r => r.user),
   updateAccess: (id: string, body: { role: RoleCode; serviceAreaId: string | null; expectedVersion: number }) => api<{ user: ApiUser }>(`/users/${id}/access`, { method: 'PATCH', body }).then(r => r.user),
   suspend: (id: string, expectedVersion: number) => api<{ user: ApiUser }>(`/users/${id}/suspend`, { method: 'POST', body: { expectedVersion } }).then(r => r.user),
   reactivate: (id: string, expectedVersion: number) => api<{ user: ApiUser }>(`/users/${id}/reactivate`, { method: 'POST', body: { expectedVersion } }).then(r => r.user),

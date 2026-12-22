@@ -21,7 +21,7 @@ export function exportCSV(name: string, headers: string[], rows: (string | numbe
   const link = document.createElement('a'); link.href = url; link.download = `${name}.csv`; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export type Field = { name: string; label: string; value: string; options?: string[]; type?: string };
+export type Field = { name: string; label: string; value: string; options?: string[]; type?: string; optional?: boolean; hint?: string };
 export type ModalSpec = { title: string; fields: Field[]; submit: (values: Record<string, string>) => Promise<void>; note?: string; submitLabel?: string };
 export function FormDialog({ spec, close, saving }: { spec: ModalSpec; close: () => void; saving: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -41,12 +41,12 @@ export function FormDialog({ spec, close, saving }: { spec: ModalSpec; close: ()
   }} onCancel={event => { event.stopPropagation(); if (saving) event.preventDefault(); else close(); }}><form onSubmit={async event => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
-    if (Object.values(values).some(v => !v.trim())) return;
+    if (spec.fields.some(f => !f.optional && !(values[f.name] ?? '').trim())) return;
     await spec.submit(Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()])));
-  }}><h2 id="dialog-title">{spec.title}</h2>{spec.fields.map(field => <div className="form-field" key={field.name}><label htmlFor={`field-${field.name}`}>{field.label}</label>{field.options ? <select id={`field-${field.name}`} name={field.name} defaultValue={field.value} required>{field.options.map(option => <option key={option}>{option}</option>)}</select> : field.type === 'textarea' ? <textarea id={`field-${field.name}`} name={field.name} defaultValue={field.value} required rows={6} maxLength={20000} spellCheck={false} /> : <input id={`field-${field.name}`} name={field.name} type={field.type ?? 'text'} defaultValue={field.value} required maxLength={160} onInput={e => e.currentTarget.setCustomValidity(e.currentTarget.value.trim() ? '' : 'Enter a value.')} />}</div>)}{spec.note && <p className="muted">{spec.note}</p>}<div className="actions"><Button onClick={close} disabled={saving}>Cancel</Button><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : spec.submitLabel ?? 'Save changes'}</Button></div></form></dialog>;
+  }}><h2 id="dialog-title">{spec.title}</h2>{spec.fields.map(field => <div className="form-field" key={field.name}><label htmlFor={`field-${field.name}`}>{field.label}</label>{field.options ? <select id={`field-${field.name}`} name={field.name} defaultValue={field.value} required>{field.options.map(option => <option key={option}>{option}</option>)}</select> : field.type === 'textarea' ? <textarea id={`field-${field.name}`} name={field.name} defaultValue={field.value} required rows={6} maxLength={20000} spellCheck={false} /> : <input id={`field-${field.name}`} name={field.name} type={field.type ?? 'text'} defaultValue={field.value} required={!field.optional} maxLength={160} aria-describedby={field.hint ? `hint-${field.name}` : undefined} onInput={e => e.currentTarget.setCustomValidity(field.optional || e.currentTarget.value.trim() ? '' : 'Enter a value.')} />}{field.hint && <p className="field-hint" id={`hint-${field.name}`}>{field.hint}</p>}</div>)}{spec.note && <p className="muted">{spec.note}</p>}<div className="actions"><Button onClick={close} disabled={saving}>Cancel</Button><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : spec.submitLabel ?? 'Save changes'}</Button></div></form></dialog>;
 }
 
-/** Read-only dialog, e.g. to hand over a staff invitation link. */
+/** Read-only dialog with a Done button. */
 export function InfoDialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const returnFocus = useRef(document.activeElement as HTMLElement | null);

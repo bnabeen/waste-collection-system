@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, DataTable, DetailDialog, DetailFacts, FormDialog, InfoDialog, exportCSV, type Column, type ModalSpec } from './components';
-import { ApiError, errorText, isAdmin, roleLabel, statusLabel, usersApi, type ApiUser, type AreaRef, type InviteResult, type RoleCode, type UserStatus } from './http';
+import { Button, Card, DataTable, DetailDialog, DetailFacts, FormDialog, exportCSV, type Column, type ModalSpec } from './components';
+import { ApiError, errorText, isAdmin, roleLabel, statusLabel, usersApi, type ApiUser, type AreaRef, type RoleCode, type UserStatus } from './http';
 
 type Row = { id: string; account: string; name: string; role: string; area: string; status: string };
 const columns: Column<Row>[] = [
@@ -22,8 +22,8 @@ const toRow = (u: ApiUser): Row => ({
 });
 
 /**
- * Users page connected to the API: lists every account (residents who registered in the app,
- * invited staff, administrators), invites staff and changes role, area and status.
+ * Users page connected to the API: lists every account (residents who registered in the app, staff,
+ * administrators). Admins add accounts with a starting password, set a new password, and change role, area and status.
  */
 export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) => void }) {
   const [users, setUsers] = useState<ApiUser[] | null>(null);
@@ -35,7 +35,6 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
   const [status, setStatus] = useState<UserStatus | ''>('');
   const [selected, setSelected] = useState('');
   const [modal, setModal] = useState<ModalSpec | null>(null);
-  const [invite, setInvite] = useState<InviteResult | null>(null);
   const [saving, setSaving] = useState(false);
   const canManage = isAdmin(me);
 
@@ -72,25 +71,41 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
     } finally { setSaving(false); }
   }
 
-  function addStaff() {
+  function addPerson() {
     setModal({
-      title: 'Add staff account',
-      note: 'An invitation link is created. Share it with the person so they can set a password.',
-      submitLabel: 'Create invitation',
+      title: 'Add a person',
+      note: 'The account works at once. Give the person their phone or email and this password: staff sign in here, collectors and residents in the app. You can set a new password for them later from their account.',
+      submitLabel: 'Create account',
       fields: [
         { name: 'name', label: 'Name / team', value: '' },
-        { name: 'email', label: 'Email', value: '', type: 'email' },
-        { name: 'role', label: 'Role', value: 'Collector', options: ['Collector', 'Supervisor', 'Administrator'] },
-        { name: 'area', label: 'Area', value: areaOptions[0] ?? ALL_WARDS, options: [...areaOptions, ALL_WARDS] },
+        { name: 'phone', label: 'Phone', value: '', type: 'tel', optional: true, hint: 'Phone or email: they sign in with it.' },
+        { name: 'email', label: 'Email', value: '', type: 'email', optional: true },
+        { name: 'role', label: 'Role', value: 'Collector', options: ['Collector', 'Supervisor', 'Administrator', 'Resident'] },
+        { name: 'area', label: 'Ward', value: areaOptions[0] ?? ALL_WARDS, options: [...areaOptions, ALL_WARDS], hint: 'Collectors and residents need a ward. Administrators always cover all wards.' },
+        { name: 'password', label: 'Starting password', value: '', hint: 'At least 8 characters.' },
       ],
       submit: async values => {
-        const result = await run(() => usersApi.invite({
-          displayName: values.name,
-          email: values.email,
-          role: roleByLabel[values.role] as Exclude<RoleCode, 'RESIDENT'>,
-          serviceAreaId: values.role === 'Administrator' ? null : areaIdFor(values.area),
-        }), `Invitation created for ${values.name}.`);
-        if (result) { setInvite(result); setQuery(''); setAreaId(''); setStatus(''); setSelected(''); }
+        if (!values.phone && !values.email) { notify('Enter a phone number or an email for them to sign in with.'); return; }
+        if (values.password.length < 8) { notify('The password needs at least 8 characters.'); return; }
+        const role = roleByLabel[values.role];
+        const result = await run(() => usersApi.create({
+          displayName: values.name, phone: values.phone || null, email: values.email || null, role,
+          serviceAreaId: role === 'ADMIN' ? null : areaIdFor(values.area), password: values.password,
+        }), `Account created for ${values.name}. They can sign in now.`);
+        if (result) { setQuery(''); setAreaId(''); setStatus(''); setSelected(''); }
+      },
+    });
+  }
+
+  function newPassword(target: ApiUser) {
+    setModal({
+      title: `Set a new password · ${target.displayName}`,
+      note: `${target.displayName} is signed out everywhere and signs in again with this password. Tell them the new password yourself.`,
+      submitLabel: 'Set password',
+      fields: [{ name: 'password', label: 'New password', value: '', hint: 'At least 8 characters.' }],
+      submit: async values => {
+        if (values.password.length < 8) { notify('The password needs at least 8 characters.'); return; }
+        await run(() => usersApi.setPassword(target.id, values.password, target.version), `New password set for ${target.displayName}.`);
       },
     });
   }
@@ -120,11 +135,6 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
     });
   }
 
-  async function reissue(target: ApiUser) {
-    const result = await run(() => usersApi.reissueInvite(target.id), `New invitation link for ${target.displayName}.`);
-    if (result) setInvite(result);
-  }
-
   function download() {
     exportCSV('users', columns.map(c => c.label), rows.map(r => columns.map(c => r[c.key])));
     notify('Filtered users exported as CSV.');
@@ -138,7 +148,7 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
 
   return <div className="page-content">
     <Card className="routes-panel">
-      <div className="panel-head"><h2>Accounts</h2><div className="actions"><Button onClick={load}>Refresh</Button><Button onClick={download} disabled={!rows.length}>Export CSV</Button>{canManage && <Button primary onClick={addStaff} disabled={!areas.length}>Add staff account</Button>}</div></div>
+      <div className="panel-head"><h2>Accounts</h2><div className="actions"><Button onClick={load}>Refresh</Button><Button onClick={download} disabled={!rows.length}>Export CSV</Button>{canManage && <Button primary onClick={addPerson} disabled={!areas.length}>Add person</Button>}</div></div>
       {toolbar}
       {loadError ? <><p role="alert">{loadError}</p><Button onClick={load}>Retry</Button></>
         : !users ? <p role="status">Loading users…</p>
@@ -152,7 +162,7 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
         <span>{user.primaryRole ? roleLabel[user.primaryRole] : 'No role'}</span>
       </>}
       actions={canManage ? <>
-        {user.status === 'INVITED' && <Button disabled={saving} onClick={() => reissue(user)}>New invitation link</Button>}
+        <Button disabled={saving || user.id === me.id} onClick={() => newPassword(user)}>{user.status === 'INVITED' ? 'Set a password' : 'Set new password'}</Button>
         <Button primary disabled={user.id === me.id} onClick={() => editPermissions(user)}>Edit permissions</Button>
       </> : undefined}
       close={() => setSelected('')}
@@ -166,12 +176,8 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
         { label: 'Joined', value: new Date(user.createdAt).toLocaleDateString('en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium' }) },
       ]} />
       {canManage && user.id === me.id && <p className="muted">You cannot change your own account permissions.</p>}
+      {canManage && user.status === 'INVITED' && <p className="muted">This account was made with an invitation link that was never used. Set a password to switch it on, then give it to {user.displayName}.</p>}
     </DetailDialog>}
     {modal && <FormDialog spec={modal} close={() => setModal(null)} saving={saving} />}
-    {invite && <InfoDialog title="Invitation link" close={() => setInvite(null)}>
-      <p>Share this single-use link with <strong>{invite.user.displayName}</strong> ({invite.user.email}). It expires {new Date(invite.expiresAt).toLocaleString('en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium', timeStyle: 'short' })}.</p>
-      <div className="invite-link"><input aria-label="Invitation link" readOnly value={invite.inviteUrl} onFocus={e => e.currentTarget.select()} /><Button onClick={() => navigator.clipboard?.writeText(invite.inviteUrl).then(() => notify('Link copied.'), () => notify('Copy failed. Select the link and copy it.'))}>Copy</Button></div>
-      <p className="muted">Email delivery arrives with the notifications module. Until then, send this link yourself.</p>
-    </InfoDialog>}
   </div>;
 }

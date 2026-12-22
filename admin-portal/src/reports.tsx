@@ -119,7 +119,7 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
   }
   function assign(r: ApiReport) {
     const collectors = collectorsFor(users, r.serviceArea.id);
-    if (!collectors.length) { notify(`No active collector works in ${r.serviceArea.name}. Invite one on the People page.`); return; }
+    if (!collectors.length) { notify(`No active collector works in ${r.serviceArea.name}. Add one on the People page.`); return; }
     const label = (u: ApiUser) => `${u.displayName}${u.phone ? ` · ${u.phone}` : ''}`;
     setModal({
       title: `Assign collector · ${r.reference}`, submitLabel: 'Assign', note: 'Only active collectors of this ward are listed.',

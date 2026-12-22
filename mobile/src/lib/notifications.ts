@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 
 import type { ApiNotification } from '@/api/notifications';
+import { TRUCK_SCREEN } from '@/lib/features';
 import { actions, kathmanduDate, kathmanduTime } from '@/store/appStore';
 
 export type InboxRole = 'resident' | 'collector';
@@ -18,7 +19,7 @@ export const isUrgent = (n: ApiNotification) => n.kind === 'VEHICLE_NEAR' || n.k
 export function openNotification(n: ApiNotification, role: InboxRole) {
   actions.markNotificationRead(n.id);
   if (role === 'resident') {
-    if (n.kind === 'VEHICLE_NEAR') router.navigate('/resident/schedule/vehicle');
+    if (n.kind === 'VEHICLE_NEAR') router.navigate(TRUCK_SCREEN);
     else if (n.reportId) router.navigate({ pathname: '/resident/report/[id]', params: { id: n.reportId } });
     return;
   }

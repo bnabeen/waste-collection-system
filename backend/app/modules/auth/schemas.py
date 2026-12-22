@@ -16,7 +16,7 @@ class LoginIn(CamelModel):
 
 
 class RegisterIn(CamelModel):
-    """Resident self-registration (mobile "Create account"). Staff accounts come from invitations.
+    """Resident self-registration (mobile "Create account"). Other accounts are made by an administrator (`POST /users`).
 
     Send `location` (preferred, proposal §5.3.1 step 1): the zone and ward are found from it and it
     becomes the resident's home collection location. Without a location, `serviceAreaId` is required.
@@ -30,9 +30,3 @@ class RegisterIn(CamelModel):
     address: Text(0, 255, "") | None = None
     password: Password
     client: Client = "web"
-
-
-class AcceptInvitationIn(CamelModel):
-    password: Password
-    display_name: Text(2, 120, "Enter your full name.") | None = None
-    phone: Phone | None = None

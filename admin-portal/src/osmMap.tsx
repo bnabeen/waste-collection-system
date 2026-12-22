@@ -11,11 +11,13 @@ const toLatLng = ([lng, lat]: LngLat): Leaflet.LatLngTuple => [lat, lng];
  * available (no key, a rejected key, or the demo key's daily limit), so the portal keeps working.
  * Browsers send their own User-Agent and Referer, as the OSM tile usage policy asks.
  */
-export function OsmMap({ fit, shapes, height, focus }: { fit: LngLat[]; shapes: MapShape[]; height: number | string; focus?: LngLat | null }) {
+export function OsmMap({ fit, shapes, height, focus, onPick }: { fit: LngLat[]; shapes: MapShape[]; height: number | string; focus?: LngLat | null; onPick?: (at: LngLat) => void }) {
   const box = useRef<HTMLDivElement>(null);
   // Leaflet is loaded only when this fallback is shown (it also needs `window`, which unit tests lack).
   const [lib, setLib] = useState<{ L: L; map: Leaflet.Map } | null>(null);
   const fitted = useRef(false);
+  const pick = useRef(onPick);
+  useEffect(() => { pick.current = onPick; }, [onPick]);
 
   useEffect(() => {
     let m: Leaflet.Map | null = null;
@@ -26,6 +28,7 @@ export function OsmMap({ fit, shapes, height, focus }: { fit: LngLat[]; shapes: 
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       }).addTo(m);
+      m.on('click', e => pick.current?.([e.latlng.lng, e.latlng.lat]));
       setLib({ L, map: m });
     });
     return () => { cancelled = true; m?.remove(); };
