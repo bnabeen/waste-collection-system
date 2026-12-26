@@ -16,7 +16,7 @@ live route changed or cancelled by staff, a report assigned to them.
 Residents are also told automatically when the collection vehicle comes near a stop that serves
 them (`notify_vehicle_near`, called from the driver's GPS upload): once per route and person.
 
-Push delivery (Firebase Cloud Messaging, T18) will send these same rows to the phone.
+Push delivery (Firebase Cloud Messaging, T18; `push.py`) sends these same rows to the phone.
 """
 
 import uuid

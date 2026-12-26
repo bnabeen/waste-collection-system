@@ -28,7 +28,7 @@ export function FormDialog({ spec, close, saving }: { spec: ModalSpec; close: ()
   const returnFocus = useRef(document.activeElement as HTMLElement | null);
   useEffect(() => {
     const dialog = ref.current;
-    dialog?.showModal();
+    dialog?.showModal(); dialog?.querySelector<HTMLElement>("[autofocus], input, select, textarea")?.focus();
     return () => { dialog?.close(); queueMicrotask(() => returnFocus.current?.focus()); };
   }, []);
   return <dialog ref={ref} aria-labelledby="dialog-title" onKeyDown={event => {
@@ -43,7 +43,19 @@ export function FormDialog({ spec, close, saving }: { spec: ModalSpec; close: ()
     const values = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
     if (spec.fields.some(f => !f.optional && !(values[f.name] ?? '').trim())) return;
     await spec.submit(Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()])));
-  }}><h2 id="dialog-title">{spec.title}</h2>{spec.fields.map(field => <div className="form-field" key={field.name}><label htmlFor={`field-${field.name}`}>{field.label}</label>{field.options ? <select id={`field-${field.name}`} name={field.name} defaultValue={field.value} required>{field.options.map(option => <option key={option}>{option}</option>)}</select> : field.type === 'textarea' ? <textarea id={`field-${field.name}`} name={field.name} defaultValue={field.value} required rows={6} maxLength={20000} spellCheck={false} /> : <input id={`field-${field.name}`} name={field.name} type={field.type ?? 'text'} defaultValue={field.value} required={!field.optional} maxLength={160} aria-describedby={field.hint ? `hint-${field.name}` : undefined} onInput={e => e.currentTarget.setCustomValidity(field.optional || e.currentTarget.value.trim() ? '' : 'Enter a value.')} />}{field.hint && <p className="field-hint" id={`hint-${field.name}`}>{field.hint}</p>}</div>)}{spec.note && <p className="muted">{spec.note}</p>}<div className="actions"><Button onClick={close} disabled={saving}>Cancel</Button><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : spec.submitLabel ?? 'Save changes'}</Button></div></form></dialog>;
+  }}><DialogHead id="dialog-title" close={close} disabled={saving}>{spec.title}</DialogHead>{spec.fields.map((field, index) => <div className="form-field" key={field.name}><label htmlFor={`field-${field.name}`}>{field.label}</label>{field.options ? <select id={`field-${field.name}`} name={field.name} defaultValue={field.value} required autoFocus={index === 0}>{field.options.map(option => <option key={option}>{option}</option>)}</select> : field.type === 'textarea' ? <textarea autoFocus={index === 0} id={`field-${field.name}`} name={field.name} defaultValue={field.value} required rows={6} maxLength={20000} spellCheck={false} /> : <input autoFocus={index === 0} id={`field-${field.name}`} name={field.name} type={field.type ?? 'text'} defaultValue={field.value} required={!field.optional} maxLength={160} aria-describedby={field.hint ? `hint-${field.name}` : undefined} onInput={e => e.currentTarget.setCustomValidity(field.optional || e.currentTarget.value.trim() ? '' : 'Enter a value.')} />}{field.hint && <p className="field-hint" id={`hint-${field.name}`}>{field.hint}</p>}</div>)}{spec.note && <p className="muted">{spec.note}</p>}<div className="actions"><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : spec.submitLabel ?? 'Save changes'}</Button></div></form></dialog>;
+}
+
+/** Round ✕ button that closes a pop-up. */
+export function CloseButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  return <button type="button" className="dialog-close" aria-label="Close window" title="Close" onClick={onClick} disabled={disabled}>
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+  </button>;
+}
+
+/** Form pop-up title with the ✕ close button beside it. */
+export function DialogHead({ id, close, disabled, children }: { id: string; close: () => void; disabled?: boolean; children: ReactNode }) {
+  return <div className="form-dialog-head"><h2 id={id}>{children}</h2><CloseButton onClick={close} disabled={disabled} /></div>;
 }
 
 /** Read-only dialog with a Done button. */
@@ -60,7 +72,8 @@ export function InfoDialog({ title, children, close }: { title: string; children
 
 /**
  * Reusable pop-up dialog for inspecting a record selected from a table (Reports, People, Vehicles).
- * Keeps header layout, status metadata, action placement, Escape handling, backdrop dismiss and focus return consistent.
+ * Title, status and a close button across the top; details in the middle; actions in a footer, the main one last.
+ * Keeps Escape handling, backdrop dismiss and focus return consistent.
  */
 export function DetailDialog({ title, meta, actions, close, size = 'wide', className = '', children }: {
   title: ReactNode;
@@ -91,12 +104,10 @@ export function DetailDialog({ title, meta, actions, close, size = 'wide', class
         <h2 id={titleId}>{title}</h2>
         {meta && <div className="detail-dialog-sub">{meta}</div>}
       </div>
-      <div className="detail-dialog-right">
-        {actions && <div className="actions">{actions}</div>}
-        <button type="button" className="dialog-close" aria-label="Close window" onClick={close}>×</button>
-      </div>
+      <CloseButton onClick={close} />
     </div>
     <div className="detail-dialog-body">{children}</div>
+    {actions && <div className="detail-dialog-foot actions">{actions}</div>}
   </dialog>;
 }
 

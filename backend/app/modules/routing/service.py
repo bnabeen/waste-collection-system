@@ -1181,6 +1181,45 @@ def list_routes(db: Session, auth: AuthContext, service_area_id: uuid.UUID | Non
     return [_summary(r, _current_stops(db, r.id)) for r in routes]
 
 
+def collection_log(db: Session, auth: AuthContext, service_area_id: uuid.UUID | None, days: int, limit: int) -> list[dict]:
+    """Staff: what the collection teams did, newest first. One entry per collection stop that was collected or
+    skipped in the last `days` days, with the truck, driver, weight and the citizen reports it closed."""
+    assert_any_role(auth, STAFF)
+    since = utcnow() - timedelta(days=days)
+    query = (
+        select(RouteStop).join(Route, RouteStop.route_id == Route.id)
+        .where(Route.organization_id == auth.organization_id, RouteStop.kind == "COLLECT",
+               RouteStop.status.in_(("COMPLETED", "SKIPPED")), RouteStop.completed_at >= since)
+        .order_by(RouteStop.completed_at.desc()).limit(limit)
+    )
+    scope = area_scope(auth, STAFF)
+    if scope != "ALL":
+        query = query.where(Route.service_area_id.in_(scope))
+    if service_area_id:
+        query = query.where(Route.service_area_id == service_area_id)
+    stops = db.scalars(query).unique().all()
+    report_ids = [i.report_id for s in stops for i in s.items if i.report_id]
+    reports = {r.id: r for r in db.scalars(select(Report).where(Report.id.in_(report_ids))).unique().all()} if report_ids else {}
+    out = []
+    for s in stops:
+        r = s.route
+        out.append({
+            "id": str(s.id), "status": s.status, "at": iso(s.completed_at), "arrivedAt": iso(s.arrived_at),
+            "label": s.label, "sequence": s.sequence,
+            "route": {"id": str(r.id), "reference": route_ref(r)},
+            "serviceArea": {"id": str(r.service_area.id), "name": r.service_area.name},
+            "vehicle": {"id": str(r.vehicle.id), "registrationNumber": r.vehicle.registration_number},
+            "driver": {"id": str(r.driver.id), "displayName": r.driver.display_name},
+            "plannedKg": round(s.demand_kg, 1), "collectedKg": s.collected_kg, "note": s.note,
+            "reports": [
+                {"id": str(rep.id), "reference": reference(rep.number), "category": rep.category}
+                for i in s.items if i.report_id and (rep := reports.get(i.report_id))
+            ],
+            "households": sum(1 for i in s.items if i.location_id),
+        })
+    return out
+
+
 def _report_brief(db: Session, ids: list[uuid.UUID], staff: bool) -> dict[uuid.UUID, dict]:
     if not ids:
         return {}

@@ -1,10 +1,14 @@
 """Driver GPS sharing with accuracy filtering (S-2; task T12 / V5) and the resident's vehicle view."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from test_reports import API, IN_A, resident, staff
 
+from app.modules.routing import distances
+from app.modules.tracking import service as tracking
 from app.modules.tracking.gps_filter import Reading, check, distance_m, run
 
 NOW = datetime(2026, 12, 14, 8, 0, tzinfo=UTC)
@@ -108,3 +112,60 @@ def test_resident_sees_vehicles_of_their_ward_with_distance_and_eta(client, ctx)
     assert truck["etaMinutes"] == 3  # 500 m × 1.4 at 15 km/h ≈ 2.8 min
     assert truck["near"] is False
     assert "accepted" not in truck["position"]  # residents get no track and no filter details
+
+
+# ───────── Snapping the trail to roads (T19, supervisor suggestion S-2) ─────────
+
+
+def test_road_path_says_why_when_there_is_no_road_service(client, ctx):
+    driver = staff(ctx, client, "driver@test.local", "COLLECTOR", ctx.ward_a)
+    admin = staff(ctx, client, "boss@test.local", "ADMIN", None)
+    client.post(f"{API}/tracking/positions", headers=driver, json={"points": [point(20, 0), point(10, 60)]})
+    driver_id = client.get(f"{API}/tracking/live", headers=admin).json()["items"][0]["collector"]["id"]
+    path = f"{API}/tracking/collectors/{driver_id}/road-path"
+    body = client.get(path, headers=admin).json()
+    assert body["lines"] == [] and "not set up" in body["note"]
+    assert client.get(path, headers=driver).status_code == 403
+    sup_b = staff(ctx, client, "sup-b@test.local", "SUPERVISOR", ctx.ward_b)
+    assert client.get(path, headers=sup_b).status_code == 404
+
+
+def test_road_path_sends_only_kept_readings_that_moved(client, ctx, monkeypatch):
+    driver = staff(ctx, client, "driver@test.local", "COLLECTOR", ctx.ward_a)
+    admin = staff(ctx, client, "boss@test.local", "ADMIN", None)
+    client.post(f"{API}/tracking/positions", headers=driver, json={"points": [point(40, 0), point(30, 5), point(20, 900), point(10, 60)]})
+    driver_id = client.get(f"{API}/tracking/live", headers=admin).json()["items"][0]["collector"]["id"]
+    asked = []
+
+    def match(url, points):
+        asked.append(points)
+        return [[(27.0, 85.0), (27.1, 85.1)]]
+
+    monkeypatch.setattr(tracking.distances, "osrm_match", match)
+    monkeypatch.setattr(tracking, "get_settings", lambda: SimpleNamespace(osrm_url="http://osrm.test"))
+    body = client.get(f"{API}/tracking/collectors/{driver_id}/road-path", headers=admin).json()
+    assert body == {"lines": [[[27.0, 85.0], [27.1, 85.1]]], "note": None}
+    assert len(asked[0]) == 2  # not the 5 m wobble, not the 900 m jump
+
+    def down(url, points):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(tracking.distances, "osrm_match", down)
+    body = client.get(f"{API}/tracking/collectors/{driver_id}/road-path", headers=admin).json()
+    assert body["lines"] == [] and "did not answer" in body["note"]
+
+
+def test_long_trails_are_matched_in_pieces_that_share_a_reading(monkeypatch):
+    calls = []
+
+    def get(url, params, timeout):
+        n = len(params["timestamps"].split(";"))
+        calls.append((n, params["timestamps"].split(";")[0], params["timestamps"].split(";")[-1]))
+        return httpx.Response(200, json={"code": "Ok", "matchings": [{"geometry": {"coordinates": [[85.0, 27.0], [85.1, 27.1]]}}]},
+                              request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(distances.httpx, "get", get)
+    lines = distances.osrm_match("http://osrm.test/", [(27 + i / 1000, 85.0, 5.0, i) for i in range(150)])
+    assert calls == [(100, "0", "99"), (51, "99", "149")] and lines[0] == [(27.0, 85.0), (27.1, 85.1)]
+    monkeypatch.setattr(distances.httpx, "get", lambda url, params, timeout: httpx.Response(400, json={"code": "NoMatch"}, request=httpx.Request("GET", url)))
+    assert distances.osrm_match("http://osrm.test", [(27, 85, 5, 0), (27.1, 85, 5, 9)]) == []

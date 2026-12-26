@@ -21,6 +21,7 @@ os.environ["DATABASE_URL"] = _settings.test_database_url
 os.environ["APP_ENV"] = "test"
 os.environ["ROUTING_TIME_LIMIT_S"] = "0.3"
 os.environ["OSRM_URL"] = ""  # tests never call a routing service
+os.environ["FCM_CREDENTIALS_FILE"] = ""  # tests never send real push messages
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="safairoute-test-uploads-")
 get_settings.cache_clear()
 

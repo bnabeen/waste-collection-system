@@ -18,7 +18,7 @@ from ...lib.audit import write_audit
 from ...lib.authz import AuthContext, area_scope
 from ...lib.request_info import iso, utcnow
 from ...lib.security import hash_password
-from ...models import Invitation, RoleAssignment, ServiceArea, User
+from ...models import Invitation, RoleAssignment, Route, ServiceArea, User, Vehicle
 from ..auth.session import revoke_all_sessions
 from .dto import to_user_dto
 from .schemas import CreateUserIn, SetPasswordIn, UpdateAccessIn, scope_for
@@ -135,8 +135,31 @@ def _assert_not_last_admin(db: Session, organization_id: uuid.UUID, user_id: uui
         raise conflict("At least one active administrator must remain.", "LAST_ADMIN")
 
 
-def update_access(db: Session, request: Request, auth: AuthContext, user_id: uuid.UUID, data: UpdateAccessIn) -> dict:
-    """PATCH /users/{id}/access: replace the user's role and ward."""
+def _follow_truck(db: Session, user: User, role: str, area_id: uuid.UUID | None) -> str | None:
+    """A collector's truck follows them. When their ward changes the truck they drive moves to the new ward
+    (a ward's routes use only its own trucks and collectors); when they stop being a collector the truck is
+    left without a driver. Refused while they are out on a route. Answers a sentence for the admin, or None."""
+    current = next((a for a in user.role_assignments if a.role == "COLLECTOR"), None)
+    if current is None or (role == "COLLECTOR" and area_id == current.service_area_id):
+        return None
+    live = db.scalar(select(Route).where(Route.driver_id == user.id, Route.status.in_(("PUBLISHED", "IN_PROGRESS"))))
+    if live:
+        raise conflict(f"{user.display_name} is out on route RT-{live.number:04d}. Change their ward or role after that route ends.", "ON_ROUTE")
+    truck = db.scalar(select(Vehicle).where(Vehicle.driver_id == user.id))
+    if truck is None:
+        return None
+    if db.scalar(select(Route.id).where(Route.vehicle_id == truck.id, Route.status.in_(("PUBLISHED", "IN_PROGRESS")))):
+        raise conflict(f"{truck.registration_number} is out on a route. Change {user.display_name}'s ward after it ends.", "ON_ROUTE")
+    if role == "COLLECTOR" and area_id:
+        db.execute(update(Vehicle).where(Vehicle.id == truck.id).values(service_area_id=area_id, version=Vehicle.version + 1, updated_at=func.now()))
+        ward = db.scalar(select(ServiceArea.name).where(ServiceArea.id == area_id))
+        return f"Their truck {truck.registration_number} moved to {ward} with them. Check its depot on the Live trucks page."
+    db.execute(update(Vehicle).where(Vehicle.id == truck.id).values(driver_id=None, version=Vehicle.version + 1, updated_at=func.now()))
+    return f"{truck.registration_number} has no driver now."
+
+
+def update_access(db: Session, request: Request, auth: AuthContext, user_id: uuid.UUID, data: UpdateAccessIn) -> tuple[dict, str | None]:
+    """PATCH /users/{id}/access: replace the user's role and ward. A collector's truck follows them (`_follow_truck`)."""
     if user_id == auth.user_id:
         raise forbidden("You cannot change your own access.")
     scope_kind, area_id = _scope_or_error(db, auth, data.role, data.service_area_id)
@@ -146,6 +169,7 @@ def update_access(db: Session, request: Request, auth: AuthContext, user_id: uui
     if any(r["role"] == "ADMIN" for r in before) and data.role != "ADMIN":
         _assert_not_last_admin(db, auth.organization_id, user_id)
 
+    truck_note = _follow_truck(db, user, data.role, area_id)
     _bump_version(db, user, data.expected_version)
     # The previous assignment is kept in the audit event.
     user.role_assignments.clear()
@@ -160,11 +184,12 @@ def update_access(db: Session, request: Request, auth: AuthContext, user_id: uui
         action="user.access_changed",
         entity_type="user",
         entity_id=user_id,
-        changes={"from": before, "to": {"role": data.role, "serviceAreaId": str(area_id) if area_id else None}},
+        changes={"from": before, "to": {"role": data.role, "serviceAreaId": str(area_id) if area_id else None}}
+        | ({"truck": truck_note} if truck_note else {}),
     )
     db.commit()
     db.refresh(user)
-    return to_user_dto(user)
+    return to_user_dto(user), truck_note
 
 
 def set_status(db: Session, request: Request, auth: AuthContext, user_id: uuid.UUID, expected_version: int, status: str) -> dict:

@@ -23,6 +23,15 @@ def list_routes(
     return {"items": service.list_routes(db, auth, service_area_id, status, limit)}
 
 
+@router.get("/collection-log")
+def collection_log(
+    auth: CurrentUser, db: Db, service_area_id: Annotated[uuid.UUID | None, Query(alias="serviceAreaId")] = None,
+    days: Annotated[int, Query(ge=1, le=90)] = 30, limit: Annotated[int, Query(ge=1, le=500)] = 200,
+):
+    """Admin/supervisor: collected and skipped stops of their wards in the last `days` days, newest first."""
+    return {"items": service.collection_log(db, auth, service_area_id, days, limit)}
+
+
 @router.get("/routes/demand")
 def demand(
     auth: CurrentUser, db: Db, service_area_id: Annotated[uuid.UUID, Query(alias="serviceAreaId")],

@@ -5,6 +5,7 @@ Interactive API docs: http://localhost:4000/docs
 """
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
@@ -13,6 +14,7 @@ from .config import get_settings
 from .errors import install_error_handlers
 from .middleware import install_middleware
 from .modules import service_areas
+from .modules.analytics.router import router as analytics_router
 from .modules.auth.router import router as auth_router
 from .modules.fleet.router import router as fleet_router
 from .modules.locations.router import router as locations_router
@@ -23,8 +25,21 @@ from .modules.routing.router import router as routing_router
 from .modules.tracking.router import router as tracking_router
 from .modules.users.router import router as users_router
 from .modules.zones.router import router as zones_router
+from .worker import Worker
 
 API_PREFIX = "/api/v1"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Run the background jobs while the server runs."""
+    settings = get_settings()
+    worker = Worker() if settings.background_jobs and not settings.is_test else None
+    if worker:
+        worker.start()
+    yield
+    if worker:
+        worker.stop()
 
 
 def create_app() -> FastAPI:
@@ -35,6 +50,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="SafaiRoute API",
         version="1.0.0",
+        lifespan=lifespan,
         description="Citizen-centric smart waste collection and dynamic route management.",
         docs_url=None if settings.is_production else "/docs",
         redoc_url=None,
@@ -64,6 +80,7 @@ def create_app() -> FastAPI:
     app.include_router(routing_router, prefix=API_PREFIX, tags=["routes"])
     app.include_router(notifications_router, prefix=API_PREFIX, tags=["notifications"])
     app.include_router(schedules_router, prefix=API_PREFIX, tags=["pickup schedules"])
+    app.include_router(analytics_router, prefix=API_PREFIX, tags=["analytics"])
     return app
 
 

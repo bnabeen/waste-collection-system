@@ -7,3 +7,5 @@ coverage/
 htmlcov/
 uploads/
 osrm-data/
+# Firebase service-account key (push alerts)
+*service-account*.json

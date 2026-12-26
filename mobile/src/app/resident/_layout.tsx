@@ -14,7 +14,7 @@ export default function ResidentTabsLayout() {
   const screenOptions = useTabBarScreenOptions();
   const role = useAppStore((s) => s.role);
   const unread = useAppStore((s) => s.unreadCount);
-  useNotificationsPolling(role === 'resident');
+  useNotificationsPolling('resident', role === 'resident');
 
   if (role !== 'resident') return <Redirect href="/" />;
 

@@ -113,6 +113,35 @@ def osrm_path(osrm_url: str | None, points: list[LatLng]) -> list[LatLng] | None
         return None
 
 
+MATCH_CHUNK = 100  # OSRM's default limit of points per `match` request
+
+
+def osrm_match(osrm_url: str, points: list[tuple[float, float, float, int]]) -> list[list[LatLng]]:
+    """Snap a GPS trail of (latitude, longitude, accuracy m, unix time) to the roads it was driven on (OSRM `match`,
+    task T19). Returns road lines; there is a break where OSRM found no believable road between two readings.
+    Raises when OSRM does not answer."""
+    lines: list[list[LatLng]] = []
+    # Pieces share one reading, so the line has no hole where a long trail is split.
+    for i in range(0, max(1, len(points) - 1), MATCH_CHUNK - 1):
+        piece = points[i:i + MATCH_CHUNK]
+        if len(piece) < 2:
+            break
+        res = httpx.get(
+            f"{osrm_url.rstrip('/')}/match/v1/driving/{_coords([(lat, lng) for lat, lng, _, _ in piece])}",
+            params={"overview": "full", "geometries": "geojson", "tidy": "true", "gaps": "split",
+                    "timestamps": ";".join(str(t) for *_, t in piece),
+                    # How far the true place may be from the reading; at least 10 m, since roads are drawn as thin lines.
+                    "radiuses": ";".join(f"{max(10.0, a):.0f}" for _, _, a, _ in piece)},
+            timeout=OSRM_TIMEOUT_S,
+        )
+        body = res.json()
+        if body.get("code") == "NoMatch":
+            continue
+        res.raise_for_status()
+        lines += [[(lat, lng) for lng, lat in m["geometry"]["coordinates"]] for m in body["matchings"]]
+    return lines
+
+
 # ───────── Road blockages ─────────
 
 

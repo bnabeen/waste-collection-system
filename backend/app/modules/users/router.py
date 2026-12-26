@@ -41,7 +41,8 @@ def list_users(
 @router.patch("/users/{user_id}/access")
 def update_access(user_id: uuid.UUID, body: UpdateAccessIn, request: Request, auth: CurrentUser, db: Db):
     assert_any_role(auth, ["ADMIN"])
-    return {"user": service.update_access(db, request, auth, user_id, body)}
+    user, truck_note = service.update_access(db, request, auth, user_id, body)
+    return {"user": user, "truckNote": truck_note}
 
 
 @router.post("/users/{user_id}/suspend")

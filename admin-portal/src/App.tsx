@@ -11,6 +11,7 @@ import { RoutesPanel } from './routes';
 import { SchedulesPanel } from './schedules';
 import { VehiclesPanel } from './fleet';
 import { HomePage } from './home';
+import { StatisticsPage } from './analytics';
 import { NotificationBell } from './notifications';
 import { SHOW_PICKUP_SCHEDULE } from './features';
 
@@ -18,7 +19,7 @@ import { SHOW_PICKUP_SCHEDULE } from './features';
  * Pages in the order of a working day: check reports, plan routes, follow the trucks.
  * Setup pages come after. Only pages that work on real data are listed: nothing unbuilt is shown.
  */
-type PageKey = 'home' | 'reports' | 'routes' | 'live' | 'schedule' | 'users' | 'areas';
+type PageKey = 'home' | 'reports' | 'routes' | 'live' | 'analytics' | 'schedule' | 'users' | 'areas';
 type PageDef = { key: PageKey; label: string; path: string; group: 'day' | 'setup'; description: string; icon: ReactNode };
 const svg = (d: ReactNode) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>;
 const PAGES: PageDef[] = ([
@@ -26,6 +27,7 @@ const PAGES: PageDef[] = ([
   { key: 'reports', label: 'Reports', path: '/reports', group: 'day', description: 'Problems residents sent from the app. Check each one, then send a collector or add it to a route.', icon: svg(<><path d="M6 3h9l3 3v15H6z" /><path d="M9 10h6M9 14h6M9 18h3" /></>) },
   { key: 'routes', label: 'Routes', path: '/routes', group: 'day', description: 'Make a route for one truck from the checked reports, then send it to the driver’s phone.', icon: svg(<><circle cx="6" cy="18" r="2" /><circle cx="18" cy="6" r="2" /><path d="M8 18h7a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h7" /></>) },
   { key: 'live', label: 'Live trucks', path: '/live', group: 'day', description: 'Where each truck is now, and your list of trucks: what each carries, who drives it and where it starts the day.', icon: svg(<><path d="M3 7h11v9H3z" /><path d="M14 10h4l3 3v3h-7" /><circle cx="7" cy="17.5" r="1.8" /><circle cx="17" cy="17.5" r="1.8" /></>) },
+  { key: 'analytics', label: 'Statistics', path: '/analytics', group: 'day', description: 'How collection is going: stops, waste, reports and trucks for the dates and ward you choose.', icon: svg(<><path d="M4 20h16" /><path d="M7 16v-5M12 16V6M17 16v-8" /></>) },
   { key: 'schedule', label: 'Pickup schedule', path: '/schedule', group: 'setup', description: 'Which days the truck comes to each zone. Residents see these days in the app and are told when they change.', icon: svg(<><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" /></>) },
   { key: 'users', label: 'People', path: '/users', group: 'setup', description: 'Residents, collectors and office staff. Add accounts with a password, and change what each person can do.', icon: svg(<><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><path d="M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 6" /></>) },
   { key: 'areas', label: 'Wards & zones', path: '/areas', group: 'setup', description: 'The places you collect from. Each ward is split into zones, and every resident belongs to the zone around their home.', icon: svg(<><path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2z" /><path d="M9 4v14M15 6v14" /></>) },
@@ -81,6 +83,7 @@ function Workspace({ me, signOut }: { me: ApiUser; signOut: () => Promise<void> 
     reports: <ReportsPage notify={setMessage} />,
     routes: <div className="page-content"><RoutesPanel notify={setMessage} vehiclesVersion={fleetVersion} /></div>,
     live: <LiveTrucksPage notify={setMessage} onChanged={() => setFleetVersion(v => v + 1)} />,
+    analytics: <StatisticsPage />,
     schedule: <div className="page-content"><SchedulesPanel notify={setMessage} /></div>,
     users: <UsersPage me={me} notify={setMessage} />,
     areas: <ZonesPanel me={me} notify={setMessage} />,

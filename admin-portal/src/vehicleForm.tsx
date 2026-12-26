@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Button } from './components';
+import { Button, DialogHead } from './components';
 import { errorText, fleetApi, zonesApi, type ApiVehicle, type ApiZone, type AreaRef, type DriverOption, type VehicleStatus } from './http';
 import { GoogleMap, type LngLat, type MapShape } from './googleMap';
 import { outerRings } from './geo';
@@ -20,7 +20,7 @@ export function VehicleDialog({ vehicle, areas, close, saved, notify }: {
   const returnFocus = useRef(document.activeElement as HTMLElement | null);
   useEffect(() => {
     const dialog = ref.current;
-    dialog?.showModal();
+    dialog?.showModal(); dialog?.querySelector<HTMLElement>("#v-reg")?.focus();
     return () => { dialog?.close(); queueMicrotask(() => returnFocus.current?.focus()); };
   }, []);
 
@@ -85,7 +85,7 @@ export function VehicleDialog({ vehicle, areas, close, saved, notify }: {
     onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
     onCancel={e => { e.stopPropagation(); if (saving) e.preventDefault(); else close(); }}>
     <form onSubmit={submit}>
-      <h2 id="vehicle-title">{vehicle ? `Edit ${vehicle.registrationNumber}` : 'Add a vehicle'}</h2>
+      <DialogHead id="vehicle-title" close={close} disabled={saving}>{vehicle ? `Edit ${vehicle.registrationNumber}` : 'Add a vehicle'}</DialogHead>
       {locked && <p className="muted">This truck is on {vehicle!.onRoute!.reference}, so its driver and status cannot change until that route ends.</p>}
       <div className="vehicle-form-grid">
         <div className="form-field"><label htmlFor="v-reg">Registration number</label>
@@ -115,7 +115,7 @@ export function VehicleDialog({ vehicle, areas, close, saved, notify }: {
         {depot && <div className="actions depot-actions"><Button subtle onClick={() => setDepot(null)}>Remove depot</Button></div>}
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="actions"><Button onClick={close} disabled={saving}>Cancel</Button><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : vehicle ? 'Save changes' : 'Add vehicle'}</Button></div>
+      <div className="actions"><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : vehicle ? 'Save changes' : 'Add vehicle'}</Button></div>
     </form>
   </dialog>;
 }

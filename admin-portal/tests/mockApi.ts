@@ -11,6 +11,26 @@ const user = (id: string, displayName: string, email: string | null, phone: stri
   ({ id, displayName, email, phone, status, primaryRole, serviceArea: area === null ? null : areas[area], version: 1, lastLoginAt: null, createdAt: '2026-12-01T03:00:00Z' });
 const withRoles = (u: U) => ({ ...u, roles: [{ role: u.primaryRole, serviceArea: u.serviceArea }] });
 
+/** Made-up statistics that add up: 3 stops collected and 1 skipped on the last day, nothing for Ward B. */
+function statistics(q: URLSearchParams) {
+  const from = q.get('from')!, to = q.get('to')!, none = q.get('serviceAreaId') === areas[1].id;
+  const n = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
+  const daily = Array.from({ length: n }, (_, i) => {
+    const last = i === n - 1 && !none, before = i === n - 3 && !none;
+    return { date: new Date(Date.parse(from) + i * 86_400_000).toISOString().slice(0, 10), collected: last ? 3 : before ? 4 : 0, skipped: last ? 1 : 0, notReached: before ? 2 : 0, collectedKg: last ? 60.5 : before ? 80 : 0, reportsSent: last ? 2 : before ? 5 : 0, reportsClosed: last ? 3 : 0 };
+  });
+  return {
+    period: { from, to, timeZone: 'Asia/Kathmandu' }, asOf: new Date().toISOString(),
+    collection: none ? { collected: 0, skipped: 0, notReached: 0, pending: 0, cancelled: 0, completionRate: null, collectedKg: 0, onTimeRate: null } : { collected: 7, skipped: 1, notReached: 2, pending: 0, cancelled: 1, completionRate: 0.7, collectedKg: 140.5, onTimeRate: 0.857 },
+    routes: none ? { total: 0, completed: 0, cancelled: 0, live: 0, plannedDistanceM: 0, gpsDistanceM: 0, replans: [] } : { total: 2, completed: 2, cancelled: 0, live: 0, plannedDistanceM: 9400, gpsDistanceM: 8700, replans: [{ reason: 'DELAY', label: 'Significant delay', count: 1 }] },
+    reports: { sent: none ? 0 : 7, requests: none ? 0 : 3, complaints: none ? 0 : 4, closed: none ? 0 : 3, openNow: none ? 0 : 2, medianHoursToClose: none ? null : 26,
+      byCategory: [{ category: 'ADDITIONAL_COLLECTION', label: 'Additional collection', sent: none ? 0 : 7, closed: none ? 0 : 3, rejected: 0, open: none ? 0 : 4 }] },
+    daily,
+    vehicles: none ? [] : [{ id: 'v1', registrationNumber: 'BA 1 KHA 1234', label: 'Tipper 1', routes: 2, stopsCollected: 7, stopsMissed: 3, collectedKg: 140.5, plannedDistanceM: 9400, gpsDistanceM: 8700, workMinutes: 135, averageLoad: 0.05 }],
+    areas: none ? [] : [{ id: areas[0].id, name: areas[0].name, reportsSent: 7, reportsClosed: 3, openNow: 2, routes: 2, stopsCollected: 7, stopsMissed: 3, collectedKg: 140.5 }],
+  };
+}
+
 export async function mockApi(page: Page) {
   const users: U[] = [
     user('a0000000-0000-4000-8000-000000000001', 'Operations admin', 'admin@safairoute.local', null, 'ADMIN', null),
@@ -227,6 +247,14 @@ export async function mockApi(page: Page) {
       if (body.driverId === null) v.driver = null;
       return json(route, { vehicle: v });
     }
+    if (path === '/collection-log') {
+      return json(route, { items: [{
+        id: 'c0000000-0000-4000-8000-000000000001', status: 'COMPLETED', at: new Date().toISOString(), arrivedAt: new Date().toISOString(), label: 'Tole 4 roadside pile', sequence: 1,
+        route: { id: '90000000-0000-4000-8000-000000000009', reference: 'RT-0009' }, serviceArea: { id: areas[0].id, name: areas[0].name },
+        vehicle: { id: vehicles[0].id, registrationNumber: vehicles[0].registrationNumber }, driver: { id: 'd0000000-0000-4000-8000-000000000001', displayName: 'Ram Collector' },
+        plannedKg: 25, collectedKg: 22, note: null, reports: [{ id: 'r0000000-0000-4000-8000-000000000001', reference: 'R-0001', category: 'ROADSIDE_WASTE' }], households: 1,
+      }] });
+    }
     if (path === '/routes' && req.method() === 'GET') {
       const status = url.searchParams.get('status');
       return json(route, { items: routes.filter(r => !status || (status === 'LIVE' ? LIVE_STATUSES.includes(r.status as string) : r.status === status)).map(summary) });
@@ -281,6 +309,8 @@ export async function mockApi(page: Page) {
     }
     if (path === '/tracking/live') { const { accepted: _a, rejectReason: _r, ...position } = walk.at(-1)!; return json(route, { items: [{ collector: sharer, tripId: null, position }] }); }
     if (path === `/tracking/collectors/${sharer.id}/positions`) return json(route, { collector: sharer, points: walk });
+    if (path === `/tracking/collectors/${sharer.id}/road-path`) return json(route, { lines: [walk.filter(p => p.accepted).map(p => [p.latitude, p.longitude])], note: null });
+    if (path === '/analytics/summary') return json(route, statistics(url.searchParams));
     const m = /^\/users\/([^/]+)\/(access|suspend|reactivate)$/.exec(path);
     if (m) {
       const target = users.find(u => u.id === m[1])!;
@@ -289,7 +319,7 @@ export async function mockApi(page: Page) {
       if (m[2] === 'suspend') target.status = 'SUSPENDED';
       if (m[2] === 'reactivate') target.status = 'ACTIVE';
       target.version += 1;
-      return json(route, { user: withRoles(target) });
+      return json(route, m[2] === 'access' ? { user: withRoles(target), truckNote: null } : { user: withRoles(target) });
     }
     return json(route, { error: { code: 'NOT_FOUND', message: 'Unknown endpoint in mock.' } }, 404);
   });

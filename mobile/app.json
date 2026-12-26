@@ -49,6 +49,13 @@
         {
           "locationWhenInUsePermission": "SafaiRoute uses your location to find your collection zone and to tag waste reports."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "alerts",
+          "color": "#176B47"
+        }
       ]
     ],
     "experiments": {

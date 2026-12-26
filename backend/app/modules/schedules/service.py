@@ -6,7 +6,7 @@ time window, for one kind of waste. Pickup dates are worked out from the rules w
 `days` days, in Kathmandu time), minus dates staff cancelled. Two active schedules of the same zone may
 not share a date with overlapping windows (FR-COL-04). Residents of the zone get an in-app notification
 when a schedule is added, changed or stopped, or a date is cancelled or put back (§6 "Schedule changes
-after publication").
+after publication"), and a reminder the evening before each pickup (`send_due_reminders`).
 """
 
 import uuid
@@ -15,13 +15,14 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Request
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from ...errors import AppError, field_error, forbidden, not_found
 from ...lib.audit import write_audit
 from ...lib.authz import AuthContext, area_scope, has_role
 from ...lib.request_info import iso
-from ...models import CollectionLocation, PickupCancellation, PickupSchedule, User, Zone
+from ...models import CollectionLocation, PickupCancellation, PickupReminder, PickupSchedule, User, Zone
 from ..notifications.service import notify_user
 from .schemas import CancellationIn, ScheduleIn, SchedulePatch
 
@@ -30,6 +31,7 @@ STAFF = ["ADMIN", "SUPERVISOR"]
 WASTE_LABEL = {"MIXED": "Mixed waste", "ORGANIC": "Organic (kitchen) waste", "RECYCLABLE": "Dry waste and recyclables"}
 DAY_SHORT = {1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun"}
 MAX_DAYS = 62
+REMINDER_TIME = time(18, 0)  # the evening before the pickup (team assumption)
 
 
 def today() -> date:
@@ -345,3 +347,31 @@ def restore_date(db: Session, request: Request, auth: AuthContext, schedule_id: 
     return _dto(s)
 
 
+# ───────── Reminder before the pickup (proposal §5.1.3: "notify citizens before the scheduled collection period") ─────────
+
+
+def send_due_reminders(db: Session, now: datetime | None = None) -> int:
+    """Remind the residents of each zone about its next pickup, from 6 PM the evening before until the pickup
+    window opens. Called every minute by the background worker; each pickup date is reminded once, also when
+    several API processes run (`pickup_reminders` is unique per schedule and date). Returns how many dates were handled."""
+    now = (now or datetime.now(KATHMANDU)).astimezone(KATHMANDU)
+    dates = [now.date()] + ([now.date() + timedelta(days=1)] if now.time() >= REMINDER_TIME else [])
+    schedules = db.scalars(select(PickupSchedule).join(Zone, Zone.id == PickupSchedule.zone_id)
+                           .where(PickupSchedule.active.is_(True), Zone.active.is_(True))).unique().all()
+    handled = 0
+    for s in schedules:
+        for d in dates:
+            if not occurs_on(s, d) or any(c.service_date == d for c in s.cancellations):
+                continue
+            if d == now.date() and now.time() >= s.window_start:
+                continue
+            claimed = db.scalar(insert(PickupReminder).values(id=uuid.uuid4(), schedule_id=s.id, service_date=d)
+                                .on_conflict_do_nothing().returning(PickupReminder.id))
+            if claimed is None:
+                continue
+            day = "today" if d == now.date() else "tomorrow"
+            _tell_residents(db, s, "PICKUP_REMINDER", f"Pickup {day}, {window_label(s.window_start, s.window_end)}",
+                            f"{WASTE_LABEL[s.waste_type]} is collected {day} ({date_label(d)}). Please have your waste ready." + (f" {s.note}" if s.note else ""))
+            handled += 1
+    db.commit()
+    return handled

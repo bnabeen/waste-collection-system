@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Button, Card, DataTable, FormDialog, zoneLabel, type Column, type ModalSpec } from './components';
+import { Button, Card, DialogHead, DataTable, FormDialog, zoneLabel, type Column, type ModalSpec } from './components';
 import { errorText, schedulesApi, zonesApi, type ApiSchedule, type ApiZone, type PickupOccurrence, type WasteType } from './http';
 
 export const WASTE: Record<WasteType, string> = { MIXED: 'Mixed waste', ORGANIC: 'Organic (kitchen) waste', RECYCLABLE: 'Dry waste and recyclables' };
@@ -99,7 +99,7 @@ function ScheduleDialog({ schedule, zones, close, saved }: { schedule: ApiSchedu
   const [days, setDays] = useState<number[]>(schedule?.weekdays ?? [1, 4]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { const d = ref.current; const back = document.activeElement as HTMLElement | null; d?.showModal(); return () => { d?.close(); queueMicrotask(() => back?.focus()); }; }, []);
+  useEffect(() => { const d = ref.current; const back = document.activeElement as HTMLElement | null; d?.showModal(); d?.querySelector<HTMLElement>("input, select, textarea")?.focus(); return () => { d?.close(); queueMicrotask(() => back?.focus()); }; }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -120,8 +120,8 @@ function ScheduleDialog({ schedule, zones, close, saved }: { schedule: ApiSchedu
 
   return <dialog ref={ref} aria-labelledby="schedule-title" onCancel={e => { if (saving) e.preventDefault(); else close(); }}>
     <form onSubmit={submit}>
-      <h2 id="schedule-title">{schedule ? `Pickup days in zone ${schedule.zone.code}` : 'Add pickup days'}</h2>
-      {!schedule && <div className="form-field"><label htmlFor="sch-zone">Zone</label><select id="sch-zone" name="zoneId" required>{zones.map(z => <option key={z.id} value={z.id}>{z.code} · {z.name}</option>)}</select></div>}
+      <DialogHead id="schedule-title" close={close} disabled={saving}>{schedule ? `Pickup days in zone ${schedule.zone.code}` : 'Add pickup days'}</DialogHead>
+      {!schedule && <div className="form-field"><label htmlFor="sch-zone">Zone</label><select id="sch-zone" name="zoneId" required autoFocus>{zones.map(z => <option key={z.id} value={z.id}>{z.code} · {z.name}</option>)}</select></div>}
       {!schedule && <fieldset className="form-field"><legend>How often</legend>
         <label className="inline"><input type="radio" name="kind" checked={kind === 'WEEKLY'} onChange={() => setKind('WEEKLY')} /> Every week</label>
         <label className="inline"><input type="radio" name="kind" checked={kind === 'ONE_OFF'} onChange={() => setKind('ONE_OFF')} /> Once (extra pickup)</label>
@@ -142,7 +142,7 @@ function ScheduleDialog({ schedule, zones, close, saved }: { schedule: ApiSchedu
       {schedule && <div className="form-field"><label htmlFor="sch-status">Status</label><select id="sch-status" name="status" defaultValue={schedule.active ? 'active' : 'stopped'}><option value="active">Active</option><option value="stopped">Stopped (residents no longer see it)</option></select></div>}
       {error && <p role="alert" className="form-error">{error}</p>}
       <p className="muted">Times are Nepal time. Residents of the zone get a notification about this change.</p>
-      <div className="actions"><Button onClick={close} disabled={saving}>Cancel</Button><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : schedule ? 'Save changes' : 'Add pickup days'}</Button></div>
+      <div className="actions"><Button type="submit" primary disabled={saving}>{saving ? 'Saving…' : schedule ? 'Save changes' : 'Add pickup days'}</Button></div>
     </form>
   </dialog>;
 }

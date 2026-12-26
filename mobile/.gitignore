@@ -41,3 +41,6 @@ example
 # generated native folders
 /ios
 /android
+
+# Firebase config of this project (push alerts); each developer adds their own
+google-services.json

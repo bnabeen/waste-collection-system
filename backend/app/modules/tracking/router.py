@@ -44,6 +44,12 @@ def track(collector_id: uuid.UUID, auth: CurrentUser, db: Db, hours: Annotated[i
     return service.collector_track(db, auth, collector_id, hours)
 
 
+@router.get("/tracking/collectors/{collector_id}/road-path")
+def road_path(collector_id: uuid.UUID, auth: CurrentUser, db: Db, hours: Annotated[int, Query(ge=1, le=72)] = 12):
+    """Admin/supervisor: the kept readings snapped to the roads they were driven on (OSRM map matching)."""
+    return service.collector_road_path(db, auth, collector_id, hours)
+
+
 @router.get("/tracking/my-vehicles")
 def my_vehicles(auth: CurrentUser, db: Db):
     """Resident: vehicles serving their ward that are sharing now, nearest first, with a rough ETA."""

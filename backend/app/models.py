@@ -444,7 +444,8 @@ class RouteIncident(Base):
 
 class Notification(Base):
     """One message for one person (in-app inbox, task T14). Written in the same transaction as the
-    change it reports. `push_state` is for Firebase push delivery (T18) and stays empty until then."""
+    change it reports. `push_state` follows the phone push (T18, `notifications/push.py`): empty = not handled
+    yet, then SENT, FAILED, EXPIRED (too old to be useful) or NO_DEVICE."""
 
     __tablename__ = "notifications"
 
@@ -459,6 +460,22 @@ class Notification(Base):
     created_at: Mapped[datetime] = _created_at()
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     push_state: Mapped[str | None] = mapped_column(String(20))
+    push_attempts: Mapped[int] = mapped_column(SmallInteger, default=0)
+    push_next_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PushToken(Base):
+    """A phone that can receive push messages (its Firebase token). It belongs to a sign-in: signing out,
+    or an admin revoking the session, stops the pushes to that phone."""
+
+    __tablename__ = "push_tokens"
+
+    id: Mapped[uuid.UUID] = _id()
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"), unique=True)
+    token: Mapped[str] = mapped_column(String(4096), unique=True)
+    platform: Mapped[str] = mapped_column(String(10))
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
 
 
 class PickupSchedule(Base):
@@ -498,4 +515,15 @@ class PickupCancellation(Base):
     service_date: Mapped[date] = mapped_column(Date)
     reason: Mapped[str] = mapped_column(String(200))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class PickupReminder(Base):
+    """Marks that the residents were reminded of one pickup date, so nobody is reminded twice."""
+
+    __tablename__ = "pickup_reminders"
+
+    id: Mapped[uuid.UUID] = _id()
+    schedule_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("pickup_schedules.id", ondelete="CASCADE"))
+    service_date: Mapped[date] = mapped_column(Date)
     created_at: Mapped[datetime] = _created_at()

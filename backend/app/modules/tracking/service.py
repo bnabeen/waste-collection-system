@@ -5,21 +5,27 @@ with the filter's verdict (`gps_filter.py`), so staff can compare the raw and fi
 Only accepted readings are used for the live map, for residents and later for route planning.
 """
 
+import logging
 import math
 import uuid
 from datetime import timedelta
 
+import httpx
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from ...config import get_settings
 from ...errors import not_found
 from ...lib.authz import AuthContext, area_scope, assert_any_role
 from ...lib.geo import point_sql
 from ...lib.request_info import iso, utcnow
 from ...models import CollectionLocation, Notification, Report, RoleAssignment, Route, RouteStop, User, VehiclePosition
 from ..notifications.service import notify_user
+from ..routing import distances
 from . import gps_filter
 from .schemas import PositionsIn
+
+log = logging.getLogger("safairoute.tracking")
 
 LIVE_WINDOW = timedelta(minutes=10)  # a vehicle with no accepted fix for 10 minutes is "not sharing"
 RESIDENT_WINDOW = timedelta(minutes=5)
@@ -31,6 +37,8 @@ NEAR_M = 200
 # The "collection vehicle is nearby" alert goes out when an accepted fix is this close to a pending stop
 # (straight line), so residents have a few minutes to bring their waste out. Team assumption.
 APPROACH_ALERT_M = 300
+MIN_SNAP_MOVE_M = 15  # readings closer than this to the last one say nothing about the road taken
+MAX_SNAP_POINTS = 1500
 LIVE_ROUTE = ("PUBLISHED", "IN_PROGRESS")
 
 
@@ -162,6 +170,38 @@ def live_vehicles(db: Session, auth: AuthContext) -> list[dict]:
 
 def collector_track(db: Session, auth: AuthContext, collector_id: uuid.UUID, hours: int) -> dict:
     """Every reading (accepted and dropped) of one collector, oldest first, for the raw-vs-filtered view."""
+    collector, rows = _track_rows(db, auth, collector_id, hours)
+    return {
+        "collector": {"id": str(collector.id), "displayName": collector.display_name},
+        "points": [{**_position_dto(p, lat, lng), "accepted": p.accepted, "rejectReason": p.reject_reason} for p, lat, lng in rows],
+    }
+
+
+def collector_road_path(db: Session, auth: AuthContext, collector_id: uuid.UUID, hours: int) -> dict:
+    """The kept readings snapped to roads with OSRM map matching (task T19, supervisor suggestion S-2).
+    `lines` is empty with a `note` when road matching is not possible; the filtered track still shows."""
+    _, rows = _track_rows(db, auth, collector_id, hours)
+    trail: list[tuple[float, float, float, int]] = []
+    for p, lat, lng in rows:
+        t = int(p.recorded_at.timestamp())
+        # A parked truck's readings wander around one spot, which would draw false little detours.
+        if p.accepted and (not trail or (t > trail[-1][3] and _distance_m(trail[-1][0], trail[-1][1], lat, lng) > max(MIN_SNAP_MOVE_M, p.accuracy_m))):
+            trail.append((lat, lng, p.accuracy_m, t))
+    trail = trail[-MAX_SNAP_POINTS:]
+    osrm_url = get_settings().osrm_url
+    if not osrm_url:
+        return {"lines": [], "note": "Road matching needs the road-routing service (OSRM), which is not set up."}
+    if len(trail) < 2:
+        return {"lines": [], "note": "The truck has not moved enough yet to follow it on the roads."}
+    try:
+        lines = distances.osrm_match(osrm_url, trail)
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        log.warning("OSRM match failed: %s", exc)
+        return {"lines": [], "note": "The road-routing service did not answer, so the path is shown as recorded."}
+    return {"lines": lines, "note": None if lines else "These readings do not follow any mapped road."}
+
+
+def _track_rows(db: Session, auth: AuthContext, collector_id: uuid.UUID, hours: int):
     assert_any_role(auth, ["ADMIN", "SUPERVISOR"])
     scope = _collector_scope(auth)
     query = select(User).where(User.id == collector_id, User.organization_id == auth.organization_id)
@@ -176,10 +216,7 @@ def collector_track(db: Session, auth: AuthContext, collector_id: uuid.UUID, hou
         .order_by(VehiclePosition.recorded_at)
         .limit(5000)
     ).all()
-    return {
-        "collector": {"id": str(collector.id), "displayName": collector.display_name},
-        "points": [{**_position_dto(p, lat, lng), "accepted": p.accepted, "rejectReason": p.reject_reason} for p, lat, lng in rows],
-    }
+    return collector, rows
 
 
 def _distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
