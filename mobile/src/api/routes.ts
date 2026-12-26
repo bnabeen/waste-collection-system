@@ -77,6 +77,16 @@ export type DriverRoute = {
   revisions: RouteRevision[];
 };
 
+/** A problem on the road (IncidentIn in backend/app/modules/routing/schemas.py). */
+export type IncidentBody = {
+  kind: 'ROAD_BLOCKAGE' | 'DELAY' | 'CAPACITY_THRESHOLD' | 'VEHICLE_BREAKDOWN' | 'OTHER';
+  note?: string;
+  /** Where the road is blocked; left out, the server uses the truck's last GPS reading. */
+  location?: Point;
+  delayMinutes?: number;
+  loadPercent?: number;
+};
+
 const stopPath = (routeId: string, stopId: string, action: string) =>
   `/routes/${encodeURIComponent(routeId)}/stops/${encodeURIComponent(stopId)}/${action}`;
 const routeOf = (r: { route: DriverRoute }) => r.route;
@@ -90,4 +100,7 @@ export const routesApi = {
     api<{ route: DriverRoute }>(stopPath(routeId, stopId, 'complete'), { method: 'POST', body }).then(routeOf),
   skip: (routeId: string, stopId: string, reason: string) =>
     api<{ route: DriverRoute }>(stopPath(routeId, stopId, 'skip'), { method: 'POST', body: { reason } }).then(routeOf),
+  /** Report a problem; the route is re-planned at once. `outcome` says what changed. */
+  incident: (routeId: string, body: IncidentBody) =>
+    api<{ incident: { id: string; outcome: string | null }; route: DriverRoute }>(`/routes/${encodeURIComponent(routeId)}/incidents`, { method: 'POST', body }),
 };

@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     osrm_url: str | None = None
     # How long OR-Tools may search for a better route, in seconds.
     routing_time_limit_s: float = 2.0
+    # Phone push alerts: path to the Firebase service-account key (JSON). Empty: in-app notifications only.
+    fcm_credentials_file: str = ""
+    # Background work in the API process (pickup reminders, push delivery). Off in tests.
+    background_jobs: bool = True
 
     @property
     def allowed_origins(self) -> list[str]:
@@ -49,6 +53,11 @@ class Settings(BaseSettings):
     def uploads_path(self) -> Path:
         """UPLOAD_DIR, with a relative path taken from backend/ (not from wherever the server started)."""
         return self.upload_dir if self.upload_dir.is_absolute() else BACKEND_DIR / self.upload_dir
+
+    @property
+    def fcm_credentials_path(self) -> Path | None:
+        """FCM_CREDENTIALS_FILE, with a relative path taken from backend/. None when it is not set."""
+        return BACKEND_DIR / self.fcm_credentials_file.strip() if self.fcm_credentials_file.strip() else None
 
     @property
     def is_production(self) -> bool:

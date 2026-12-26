@@ -91,13 +91,10 @@ def test_admin_registers_a_vehicle_with_driver_and_depot(client, ctx):
     v = w.vehicle
     assert v["registrationNumber"] == "BA 1 KHA 1001" and v["capacityKg"] == 2000 and v["status"] == "AVAILABLE"
     assert v["driver"]["displayName"] == "driver@test.local" and v["depot"] == at()
-    # Same registration again, or a driver who already drives, is refused per field.
+    # Same registration again is refused per field.
     res = client.post(f"{API}/vehicles", headers=w.admin, json={"registrationNumber": "ba 1 kha 1001", "label": "Copy", "capacityKg": 500,
                                                                  "serviceAreaId": ctx.ward_a})
     assert res.status_code == 422 and res.json()["error"]["details"][0]["field"] == "registrationNumber"
-    res = client.post(f"{API}/vehicles", headers=w.admin, json={"registrationNumber": "BA 2", "label": "Second", "capacityKg": 500,
-                                                                 "serviceAreaId": ctx.ward_a, "driverId": w.user_id("driver@test.local")})
-    assert res.status_code == 422 and res.json()["error"]["details"][0]["field"] == "driverId"
     # A collector of another ward cannot drive a Ward A vehicle.
     staff(ctx, client, "b-driver@test.local", "COLLECTOR", ctx.ward_b)
     res = client.post(f"{API}/vehicles", headers=w.admin, json={"registrationNumber": "BA 3", "label": "Third", "capacityKg": 500,
@@ -108,6 +105,26 @@ def test_admin_registers_a_vehicle_with_driver_and_depot(client, ctx):
     assert res.status_code == 200 and res.json()["vehicle"]["capacityKg"] == 1500
     res = client.patch(f"{API}/vehicles/{v['id']}", headers=w.admin, json={"capacityKg": 1400, "expectedVersion": 1})
     assert res.status_code == 409
+
+
+def test_choosing_a_driver_who_drives_another_truck_moves_them(client, ctx):
+    w = World(ctx, client)
+    res = client.post(f"{API}/vehicles", headers=w.admin, json={"registrationNumber": "BA 2", "label": "Second", "capacityKg": 500,
+                                                                 "serviceAreaId": ctx.ward_a, "driverId": w.user_id("driver@test.local")})
+    assert res.status_code == 201, res.text
+    assert res.json()["vehicle"]["driver"]["displayName"] == "driver@test.local"
+    old = client.get(f"{API}/vehicles/{w.vehicle['id']}", headers=w.admin).json()["vehicle"]
+    assert old["driver"] is None and old["version"] == 2
+
+
+def test_a_driver_out_on_a_route_cannot_be_moved_to_another_truck(client, ctx):
+    w = World(ctx, client)
+    w.request(100)
+    route = w.publish(w.plan())
+    res = client.post(f"{API}/vehicles", headers=w.admin, json={"registrationNumber": "BA 2", "label": "Second", "capacityKg": 500,
+                                                                 "serviceAreaId": ctx.ward_a, "driverId": w.user_id("driver@test.local")})
+    assert res.status_code == 422 and res.json()["error"]["details"][0]["field"] == "driverId"
+    assert route["reference"] in res.json()["error"]["details"][0]["message"]
 
 
 def test_supervisors_see_only_their_wards_vehicles(client, ctx):
@@ -251,6 +268,29 @@ def test_driver_works_through_the_route_and_citizens_see_collected(client, ctx):
     # The finished route stays visible to the driver for the rest of the day (History, "Route complete").
     again = client.get(f"{API}/routes/mine", headers=w.driver).json()["route"]
     assert again["id"] == route["id"] and again["status"] == "COMPLETED"
+
+
+def test_staff_see_collected_and_skipped_stops_in_the_collection_log(client, ctx):
+    w = World(ctx, client)
+    w.request(100)
+    w.request(-300)
+    route = w.publish(w.plan())
+    first, second = w.get(route["id"])["stops"]
+    assert client.get(f"{API}/collection-log", headers=w.admin).json()["items"] == []
+    client.post(f"{API}/routes/{route['id']}/stops/{first['id']}/complete", headers=w.driver, json={"collectedKg": 22})
+    client.post(f"{API}/routes/{route['id']}/stops/{second['id']}/skip", headers=w.driver, json={"reason": "Gate locked"})
+
+    log = client.get(f"{API}/collection-log", headers=w.admin).json()["items"]
+    assert [e["status"] for e in log] == ["SKIPPED", "COMPLETED"]  # newest first
+    done = log[1]
+    assert done["collectedKg"] == 22 and done["route"]["reference"] == route["reference"]
+    assert done["vehicle"]["registrationNumber"] == w.vehicle["registrationNumber"] and done["driver"]["displayName"]
+    assert {r["reference"] for r in done["reports"]} == refs(first)
+    assert log[0]["note"] == "Gate locked"
+    assert client.get(f"{API}/collection-log?serviceAreaId={ctx.ward_b}", headers=w.admin).json()["items"] == []
+    sup_b = staff(ctx, client, "sup-b@test.local", "SUPERVISOR", ctx.ward_b)
+    assert client.get(f"{API}/collection-log", headers=sup_b).json()["items"] == []
+    assert client.get(f"{API}/collection-log", headers=w.driver).status_code == 403
 
 
 def test_other_people_cannot_see_or_drive_a_route(client, ctx):
@@ -427,3 +467,85 @@ def test_cancelling_a_live_route_releases_its_requests(client, ctx):
     assert res.json()["route"]["status"] == "CANCELLED"
     assert w.report(r1["id"])["route"] is None
     assert len(w.plan()["stops"]) == 1  # plannable again
+
+
+def _move_shift(route_id, hours_ago: float) -> None:
+    """Pretend the route's shift ended `hours_ago` hours ago."""
+    with SessionLocal() as db:
+        db.execute(text("UPDATE routes SET shift_start = now() - make_interval(secs => :s) - interval '8 hours', "
+                        "shift_end = now() - make_interval(secs => :s) WHERE id = :id"), {"s": hours_ago * 3600, "id": route_id})
+        db.commit()
+
+
+def test_a_route_left_open_after_its_shift_ends_on_its_own(client, ctx):
+    w = World(ctx, client)
+    r1 = w.request(100)
+    route = w.publish(w.plan())
+    _move_shift(route["id"], 2)
+    assert client.get(f"{API}/routes/mine", headers=w.driver).json()["route"] is None  # the app no longer shows the old route
+    assert w.get(route["id"])["status"] == "CANCELLED"  # nothing was collected
+    assert w.report(r1["id"])["route"] is None
+    assert w.report(r1["id"])["history"][-1]["message"].startswith("The collection route ended")
+    fresh = w.publish(w.plan())  # driver and truck are free again; the request is planned anew
+    assert r1["reference"] in set().union(*(refs(s) for s in fresh["stops"]))
+
+
+def test_a_route_within_the_grace_hour_stays_live(client, ctx):
+    w = World(ctx, client)
+    w.request(100)
+    route = w.publish(w.plan())
+    _move_shift(route["id"], 0.5)
+    assert client.get(f"{API}/routes/mine", headers=w.driver).json()["route"]["id"] == route["id"]
+
+
+def test_assigning_to_a_driver_whose_route_shift_is_over_does_not_claim_it_was_added(client, ctx):
+    w = World(ctx, client)
+    w.request(100)
+    route = w.publish(w.plan())
+    _move_shift(route["id"], 2)
+    r = w.request(200, urgency=1, amount="SMALL")
+    res = client.post(f"{API}/reports/{r['id']}/assign", headers=w.admin, json={"collectorId": w.user_id("driver@test.local"), "expectedVersion": 2})
+    assert res.status_code == 200, res.text
+    assert res.json()["routeUpdate"]["reason"] == "NO_LIVE_ROUTE"
+
+
+def test_a_live_route_left_with_no_stops_after_re_planning_ends(client, ctx):
+    w = World(ctx, client)
+    w.request(100)
+    route = w.publish(w.plan())
+    _move_shift(route["id"], 0.5)  # shift over but inside the grace hour: a re-plan can reach nothing
+    res = client.post(f"{API}/routes/{route["id"]}/reoptimize", headers=w.admin, json={"expectedVersion": w.get(route["id"])["version"]})
+    assert res.status_code in (200, 201), res.text
+    after = w.get(route["id"])
+    assert after["status"] == "COMPLETED" and not [s for s in after["stops"] if s["status"] == "PENDING"]
+    assert client.get(f"{API}/routes/mine", headers=w.driver).json()["route"]["status"] == "COMPLETED"
+
+
+def test_a_collectors_truck_moves_with_them_to_their_new_ward(client, ctx):
+    w = World(ctx, client)
+    driver_id = w.user_id("driver@test.local")
+    version = client.get(f"{API}/users?role=COLLECTOR", headers=w.admin).json()["items"][0]["version"]
+    res = client.patch(f"{API}/users/{driver_id}/access", headers=w.admin, json={"role": "COLLECTOR", "serviceAreaId": ctx.ward_b, "expectedVersion": version})
+    assert res.status_code == 200, res.text
+    assert w.vehicle["registrationNumber"] in res.json()["truckNote"]
+    truck = client.get(f"{API}/vehicles/{w.vehicle['id']}", headers=w.admin).json()["vehicle"]
+    assert truck["serviceArea"]["name"] == "Ward B" and truck["driver"]["displayName"] == "driver@test.local"
+
+
+def test_a_collector_on_a_route_keeps_their_ward_until_it_ends(client, ctx):
+    w = World(ctx, client)
+    w.request(100)
+    w.publish(w.plan())
+    driver_id = w.user_id("driver@test.local")
+    version = client.get(f"{API}/users?role=COLLECTOR", headers=w.admin).json()["items"][0]["version"]
+    res = client.patch(f"{API}/users/{driver_id}/access", headers=w.admin, json={"role": "COLLECTOR", "serviceAreaId": ctx.ward_b, "expectedVersion": version})
+    assert res.status_code == 409 and res.json()["error"]["code"] == "ON_ROUTE"
+
+
+def test_a_driver_who_stops_being_a_collector_leaves_the_truck_without_a_driver(client, ctx):
+    w = World(ctx, client)
+    driver_id = w.user_id("driver@test.local")
+    version = client.get(f"{API}/users?role=COLLECTOR", headers=w.admin).json()["items"][0]["version"]
+    res = client.patch(f"{API}/users/{driver_id}/access", headers=w.admin, json={"role": "SUPERVISOR", "serviceAreaId": ctx.ward_a, "expectedVersion": version})
+    assert res.status_code == 200, res.text
+    assert client.get(f"{API}/vehicles/{w.vehicle['id']}", headers=w.admin).json()["vehicle"]["driver"] is None

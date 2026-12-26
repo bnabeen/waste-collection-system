@@ -3,12 +3,13 @@ import { useCallback } from 'react';
 
 import { AppHeader, AppText, Button, EmptyState, ErrorState, ListItemCard, ListItemSkeleton, Notice, Screen } from '@/components/ui';
 import { NOTIFICATIONS_REFRESH_MS } from '@/hooks/useNotifications';
+import { SHOW_PICKUP_SCHEDULE } from '@/lib/features';
 import { notificationTime, openNotification, type InboxRole } from '@/lib/notifications';
 import { actions, useAppStore } from '@/store/appStore';
 
 const COPY: Record<InboxRole, { subtitle: string; empty: string }> = {
   resident: {
-    subtitle: 'Updates about your reports, and when the collection vehicle is near.',
+    subtitle: SHOW_PICKUP_SCHEDULE ? 'Updates about your reports and pickup days, and when the collection vehicle is near.' : 'Updates about your reports, and when the collection vehicle is near.',
     empty: 'When the municipality checks your report, or the collection vehicle comes near you, you will see it here.',
   },
   collector: {

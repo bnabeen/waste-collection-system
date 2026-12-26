@@ -14,11 +14,17 @@ import {
   WeekCalendar,
 } from '@/components/ui';
 import { useMySchedule } from '@/hooks/useMySchedule';
+import { SHOW_PICKUP_SCHEDULE } from '@/lib/features';
 import { pickupDay, weekStrip } from '@/lib/schedule';
 import { colors } from '@/theme/theme';
 
+import TrackVehicle from './vehicle';
+
+/** While pickup schedules are hidden, this tab is the live truck map. */
+export default SHOW_PICKUP_SCHEDULE ? Schedule : TrackVehicle;
+
 /** Figma "Resident / Schedule" (1:168), on the resident's real pickup days (GET /me/schedule). */
-export default function Schedule() {
+function Schedule() {
   const { data, error, retry } = useMySchedule();
   const week = weekStrip(data);
   const [selected, setSelected] = useState<number>();

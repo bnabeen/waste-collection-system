@@ -74,11 +74,8 @@ export const authApi = {
   me: () => api<{ user: ApiUser }>('/me').then(r => r.user),
   login: (identifier: string, password: string) => api<{ user: ApiUser }>('/auth/login', { method: 'POST', body: { identifier, password, client: 'web' } }).then(r => r.user),
   logout: () => api<void>('/auth/logout', { method: 'POST' }),
-  invitation: (token: string) => api<{ invitation: { email: string; displayName: string; role: RoleCode; serviceArea: string | null; expiresAt: string } }>(`/invitations/${encodeURIComponent(token)}`).then(r => r.invitation),
-  acceptInvitation: (token: string, password: string) => api<{ user: ApiUser }>(`/invitations/${encodeURIComponent(token)}/accept`, { method: 'POST', body: { password } }).then(r => r.user),
 };
 
-export type InviteResult = { user: ApiUser; inviteUrl: string; expiresAt: string };
 
 export const usersApi = {
   serviceAreas: () => api<{ items: AreaRef[] }>('/service-areas').then(r => r.items),
@@ -98,9 +95,13 @@ export const usersApi = {
     } while (cursor && items.length < 1000);
     return items;
   },
-  invite: (body: { displayName: string; email: string; role: Exclude<RoleCode, 'RESIDENT'>; serviceAreaId: string | null }) => api<InviteResult>('/staff-invitations', { method: 'POST', body }),
-  reissueInvite: (id: string) => api<InviteResult>(`/users/${id}/invitations`, { method: 'POST' }),
-  updateAccess: (id: string, body: { role: RoleCode; serviceAreaId: string | null; expectedVersion: number }) => api<{ user: ApiUser }>(`/users/${id}/access`, { method: 'PATCH', body }).then(r => r.user),
+  /** An account that can sign in at once with the starting password (POST /users). Phone or email is needed. */
+  create: (body: { displayName: string; phone: string | null; email: string | null; role: RoleCode; serviceAreaId: string | null; password: string }) =>
+    api<{ user: ApiUser }>('/users', { method: 'POST', body }).then(r => r.user),
+  /** A new password chosen by the administrator; the person is signed out everywhere (POST /users/{id}/password). */
+  setPassword: (id: string, password: string, expectedVersion: number) =>
+    api<{ user: ApiUser }>(`/users/${id}/password`, { method: 'POST', body: { password, expectedVersion } }).then(r => r.user),
+  updateAccess: (id: string, body: { role: RoleCode; serviceAreaId: string | null; expectedVersion: number }) => api<{ user: ApiUser; truckNote: string | null }>(`/users/${id}/access`, { method: 'PATCH', body }),
   suspend: (id: string, expectedVersion: number) => api<{ user: ApiUser }>(`/users/${id}/suspend`, { method: 'POST', body: { expectedVersion } }).then(r => r.user),
   reactivate: (id: string, expectedVersion: number) => api<{ user: ApiUser }>(`/users/${id}/reactivate`, { method: 'POST', body: { expectedVersion } }).then(r => r.user),
 };
@@ -203,6 +204,8 @@ export type TrackPoint = TrackPosition & { accepted: boolean; rejectReason: Reje
 export const trackingApi = {
   live: () => api<{ items: LiveVehicle[] }>('/tracking/live').then(r => r.items),
   track: (collectorId: string, hours = 12) => api<{ collector: { id: string; displayName: string }; points: TrackPoint[] }>(`/tracking/collectors/${collectorId}/positions?hours=${hours}`),
+  /** The kept readings snapped to roads (OSRM map matching); `note` says why when there is no line. */
+  roadPath: (collectorId: string, hours = 12) => api<{ lines: [number, number][][]; note: string | null }>(`/tracking/collectors/${collectorId}/road-path?hours=${hours}`),
 };
 
 // ───────── Vehicles (mirrors backend/app/modules/fleet/service.py `_dto`) ─────────
@@ -262,6 +265,14 @@ export type ApiIncident = {
   radiusM: number | null; delayMinutes: number | null; loadPercent: number | null; routeId: string | null;
   reportedBy: { id: string; displayName: string } | null; createdAt: string; resolvedAt: string | null;
 };
+/** One collected or skipped collection stop (`GET /collection-log`, mirrors `routing/service.py` `collection_log`). */
+export type CollectionEntry = {
+  id: string; status: 'COMPLETED' | 'SKIPPED'; at: string; arrivedAt: string | null; label: string; sequence: number;
+  route: { id: string; reference: string }; serviceArea: { id: string; name: string };
+  vehicle: { id: string; registrationNumber: string }; driver: { id: string; displayName: string };
+  plannedKg: number; collectedKg: number | null; note: string | null;
+  reports: { id: string; reference: string; category: string }[]; households: number;
+};
 export type RouteSummary = {
   id: string; reference: string; status: RouteStatus; revision: number; serviceArea: AreaRef;
   vehicle: { id: string; registrationNumber: string; label: string; capacityKg: number }; driver: { id: string; displayName: string };
@@ -285,6 +296,8 @@ export type IncidentBody = { kind: Exclude<IncidentKind, 'NEW_HIGH_PRIORITY_REQU
 const routeCall = (path: string, method: string, body?: unknown) => api<{ route: ApiRoute }>(path, { method, body }).then(r => r.route);
 
 export const routesApi = {
+  /** What the collection teams collected or skipped in the last `days` days, newest first. */
+  collectionLog: (days = 30) => api<{ items: CollectionEntry[] }>(`/collection-log?days=${days}&limit=500`).then(r => r.items),
   list: (status?: 'LIVE' | RouteStatus) => api<{ items: RouteSummary[] }>(`/routes?limit=100${status ? `&status=${status}` : ''}`).then(r => r.items),
   get: (id: string) => api<{ route: ApiRoute }>(`/routes/${id}`).then(r => r.route),
   demand: (serviceAreaId: string, includeHouseholds: boolean, radiusM: number) =>
@@ -297,6 +310,30 @@ export const routesApi = {
   reorder: (id: string, stopIds: string[], expectedVersion: number) => routeCall(`/routes/${id}/order`, 'PUT', { stopIds, expectedVersion }),
   incident: (id: string, body: IncidentBody) => api<{ incident: ApiIncident; route: ApiRoute }>(`/routes/${id}/incidents`, { method: 'POST', body }),
   resolveIncident: (id: string) => api<{ incident: ApiIncident }>(`/route-incidents/${id}/resolve`, { method: 'POST' }).then(r => r.incident),
+};
+
+// ───────── Statistics (mirrors backend/app/modules/analytics/service.py `summary`) ─────────
+
+export type StatsDay = { date: string; collected: number; skipped: number; notReached: number; collectedKg: number; reportsSent: number; reportsClosed: number };
+export type Statistics = {
+  period: { from: string; to: string; timeZone: string }; asOf: string;
+  collection: { collected: number; skipped: number; notReached: number; pending: number; cancelled: number; completionRate: number | null; collectedKg: number; onTimeRate: number | null };
+  routes: { total: number; completed: number; cancelled: number; live: number; plannedDistanceM: number; gpsDistanceM: number; replans: { reason: string; label: string; count: number }[] };
+  reports: {
+    sent: number; requests: number; complaints: number; closed: number; openNow: number; medianHoursToClose: number | null;
+    byCategory: { category: string; label: string; sent: number; closed: number; rejected: number; open: number }[];
+  };
+  daily: StatsDay[];
+  vehicles: {
+    id: string; registrationNumber: string; label: string; routes: number; stopsCollected: number; stopsMissed: number; collectedKg: number;
+    plannedDistanceM: number; gpsDistanceM: number; workMinutes: number; averageLoad: number | null;
+  }[];
+  areas: { id: string; name: string; reportsSent: number; reportsClosed: number; openNow: number; routes: number; stopsCollected: number; stopsMissed: number; collectedKg: number }[];
+};
+
+export const analyticsApi = {
+  /** Dates are YYYY-MM-DD in Kathmandu, both included. */
+  summary: (from: string, to: string, serviceAreaId?: string) => api<Statistics>(`/analytics/summary?from=${from}&to=${to}${serviceAreaId ? `&serviceAreaId=${serviceAreaId}` : ''}`),
 };
 
 // ───────── Notifications (backend app/modules/notifications) ─────────

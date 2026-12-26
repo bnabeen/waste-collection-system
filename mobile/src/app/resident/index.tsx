@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { AppHeader, AppText, Button, EmptyState, HeroCard, Icon, ListItemCard, Screen, TextLink } from '@/components/ui';
 import { useMySchedule } from '@/hooks/useMySchedule';
 import { useMyVehicles } from '@/hooks/useMyVehicles';
+import { SHOW_PICKUP_SCHEDULE, TRUCK_SCREEN } from '@/lib/features';
 import { categoryLabel, reportStatusLabel } from '@/lib/status';
 import { nextPickupHero } from '@/lib/schedule';
 import { vehicleSummary } from '@/lib/tracking';
@@ -31,27 +32,29 @@ export default function ResidentHome() {
   return (
     <Screen>
       <AppHeader title={firstName ? `Namaste, ${firstName}` : 'Home'} subtitle={`Your ward: ${ward}`} />
-      <HeroCard
-        {...nextPickupHero(schedule.data, schedule.error)}
-        footer={
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel="See all pickup days"
-            hitSlop={spacing.sm}
-            style={({ pressed }) => [styles.heroLink, pressed && styles.pressed]}
-            onPress={() => router.navigate('/resident/schedule')}>
-            <AppText variant="link" color={colors.onPrimaryDarkMuted}>
-              See all pickup days
-            </AppText>
-            <Icon name="chevronRight" size={sizes.icon - 8} color={colors.onPrimaryDarkMuted} />
-          </Pressable>
-        }
-      />
+      {SHOW_PICKUP_SCHEDULE ? (
+        <HeroCard
+          {...nextPickupHero(schedule.data, schedule.error)}
+          footer={
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="See all pickup days"
+              hitSlop={spacing.sm}
+              style={({ pressed }) => [styles.heroLink, pressed && styles.pressed]}
+              onPress={() => router.navigate('/resident/schedule')}>
+              <AppText variant="link" color={colors.onPrimaryDarkMuted}>
+                See all pickup days
+              </AppText>
+              <Icon name="chevronRight" size={sizes.icon - 8} color={colors.onPrimaryDarkMuted} />
+            </Pressable>
+          }
+        />
+      ) : null}
       <ListItemCard
         title="Where is the truck?"
         detail={vehicle ? vehicleSummary(vehicle) : 'No truck is on the road in your area right now'}
         status={vehicle ? 'See it on the map' : 'Open map'}
-        onPress={() => router.navigate('/resident/schedule/vehicle')}
+        onPress={() => router.navigate(TRUCK_SCREEN)}
       />
       <Button label="Report a waste problem" onPress={() => router.navigate('/resident/report')} />
       <View style={styles.sectionHeader}>

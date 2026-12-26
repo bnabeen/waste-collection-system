@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Button, Card, DataTable, DetailDialog, DetailFacts, exportCSV, FormDialog, type Column, type ModalSpec } from './components';
+import { CollectionLog } from './collectionLog';
 import { ApiError, errorText, reportsApi, usersApi, type ApiReport, type ApiUser, type ReportStatus } from './http';
 
 export const CATEGORY_LABEL: Record<string, string> = {
@@ -119,7 +120,7 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
   }
   function assign(r: ApiReport) {
     const collectors = collectorsFor(users, r.serviceArea.id);
-    if (!collectors.length) { notify(`No active collector works in ${r.serviceArea.name}. Invite one on the People page.`); return; }
+    if (!collectors.length) { notify(`No active collector works in ${r.serviceArea.name}. Add one on the People page.`); return; }
     const label = (u: ApiUser) => `${u.displayName}${u.phone ? ` · ${u.phone}` : ''}`;
     setModal({
       title: `Assign collector · ${r.reference}`, submitLabel: 'Assign', note: 'Only active collectors of this ward are listed.',
@@ -148,12 +149,21 @@ export function ReportsPage({ notify }: { notify: (text: string) => void }) {
       visible.map(r => [r.reference, CATEGORY_LABEL[r.category] ?? r.category, r.serviceArea.name, r.zone?.code ?? '', r.createdAt, r.urgency ?? '', r.priority?.score ?? '', STATUS_LABEL[r.status], r.assignedTo?.displayName ?? '', r.location.latitude, r.location.longitude, r.description]));
   }
 
+  const tab = new URLSearchParams(location.search).get('tab') === 'log' ? 'log' : 'reports';
+  const setTab = (t: 'reports' | 'log') => navigate(t === 'log' ? '/reports?tab=log' : '/reports', { replace: true });
+  const tabBar = <div className="tabs" role="tablist" aria-label="Report sections">
+    {([['reports', 'Citizen reports'], ['log', 'Collection log']] as const).map(([key, label]) => <button key={key} type="button" role="tab" id={`tab-${key}`} aria-controls={`panel-${key}`}
+      aria-selected={tab === key} className={tab === key ? 'tab is-active' : 'tab'} onClick={() => setTab(key)}>{label}</button>)}
+  </div>;
+  if (tab === 'log') return <div className="page-content">{tabBar}<div role="tabpanel" id="panel-log" aria-labelledby="tab-log" className="tab-panel"><CollectionLog /></div></div>;
+
   if (loadError && !reports) return <Card><p role="alert">{loadError}</p><Button onClick={load}>Retry</Button></Card>;
   if (!reports) return <p role="status">Loading reports…</p>;
 
   const r = shown;
   const open = r && !['CLOSED', 'REJECTED'].includes(r.status);
   return <div className="page-content">
+    {tabBar}
     <Card className="routes-panel">
       <div className="panel-head"><h2>Citizen reports</h2><div className="actions"><Button onClick={load}>Refresh</Button><Button onClick={download} disabled={!rows.length}>Export CSV</Button></div></div>
       <div className="toolbar">

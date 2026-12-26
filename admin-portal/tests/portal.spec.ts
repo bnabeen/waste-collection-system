@@ -1,12 +1,15 @@
 import { test, expect } from '@playwright/test';
 import { mockApi } from './mockApi';
+import { SHOW_PICKUP_SCHEDULE } from '../src/features';
+
+const NAV = ['Home', 'Reports', 'Routes', 'Live trucks', 'Statistics', ...(SHOW_PICKUP_SCHEDULE ? ['Pickup schedule'] : []), 'People', 'Wards & zones'];
 
 test.beforeEach(async ({ page }) => { await mockApi(page); });
 
 test('every page renders with local SVGs and no browser errors', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
-  for (const name of ['Home', 'Reports', 'Routes', 'Live trucks', 'Pickup schedule', 'People', 'Wards & zones']) {
+  for (const name of NAV) {
     await page.getByRole('link', { name, exact: true }).click();
     await expect(page.getByRole('heading', { name, exact: true, level: 1 })).toBeVisible();
     await expect(page.locator('.topbar .who')).toHaveCount(0);
@@ -85,8 +88,7 @@ test('reports load from the API and go through verify, assign and close', async 
 test('only built pages are listed and no sample data is shown', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Coming later')).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Analytics' })).toHaveCount(0);
-  await page.goto('/analytics');
+  await page.goto('/not-a-page');
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await page.goto('/routes');
   await page.getByRole('tab', { name: 'All routes' }).click();
@@ -168,7 +170,12 @@ test('vehicles can be added with a depot and a clear error for duplicates', asyn
   await dialog.getByLabel('Registration number').fill('ba 2 kha 9999');
   await dialog.getByLabel('Name').fill('Tipper 3');
   await dialog.getByLabel('Capacity (kg)').fill('800');
-  await dialog.getByLabel('Depot (latitude, longitude)').fill('27.674, 85.334');
+  // Drivers: every collector of the ward is listed; one who drives another truck is marked as moving.
+  await expect(dialog.getByLabel('Driver').locator('option', { hasText: 'moves here from BA 1 KHA 1234' })).toHaveCount(1);
+  // The depot is placed by clicking the map, not typed.
+  await expect(dialog.getByText('Click the map where the truck parks')).toBeVisible();
+  await dialog.locator('.depot-map .google-map-canvas:visible').click({ position: { x: 200, y: 140 } });
+  await expect(dialog.getByRole('button', { name: 'Remove depot' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Add vehicle' }).click();
   await expect(page.locator('.toast')).toContainText('BA 2 KHA 9999 added.');
   await expect(page.getByRole('table', { name: 'Vehicles', exact: true })).toContainText('BA 2 KHA 9999');
@@ -184,7 +191,7 @@ test('vehicles can be added with a depot and a clear error for duplicates', asyn
   await dialog.getByLabel('Name').fill('Copy');
   await dialog.getByLabel('Capacity (kg)').fill('800');
   await dialog.getByRole('button', { name: 'Add vehicle' }).click();
-  await expect(page.locator('.toast')).toContainText('Another vehicle already has this registration number.');
+  await expect(dialog.getByRole('alert')).toContainText('Another vehicle already has this registration number.');
 });
 
 test('live tracking lists the sharing vehicle and explains dropped GPS readings', async ({ page }) => {
@@ -197,24 +204,63 @@ test('live tracking lists the sharing vehicle and explains dropped GPS readings'
   await expect(panel).toContainText('Impossible jump (> 90 km/h) 1');
   await expect(panel).toContainText('Poor accuracy (> 30 m) 1');
   await expect(panel.getByRole('region', { name: /GPS track of Team 02 collector: 6 readings kept, 2 dropped; raw readings shown/ })).toBeVisible();
+  await expect(panel).toContainText('Path driven, matched to the roads');
+  await panel.getByLabel('Follow the roads').uncheck();
+  await expect(panel).toContainText('Path from the kept readings');
   await panel.getByLabel('Show rejected readings').uncheck();
   await expect(panel.getByRole('region', { name: /GPS track of Team 02 collector: 6 readings kept, 2 dropped; filtered track only/ })).toBeVisible();
   await expect(panel.getByLabel('Track period')).toHaveValue('1');
 });
 
-test('staff invitation and permissions', async ({ page }) => {
+test('statistics: main numbers, charts with a table view, filters and export', async ({ page }) => {
+  await page.goto('/analytics');
+  const tiles = page.locator('.stat-tiles');
+  await expect(tiles).toContainText('Stops collected70%7 of 10 stops');
+  await expect(tiles).toContainText('Waste collected140.5 kg');
+  await expect(tiles).toContainText('Typical time: 26 h');
+  // The chart is readable with the keyboard.
+  const chart = page.getByRole('group', { name: /^Collection stops per day/ });
+  await chart.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.chart-tip')).toContainText('3 Collected');
+  await expect(page.locator('.chart-tip')).toContainText('1 Skipped by driver');
+  await page.screenshot({ path: 'test-results/screenshots/statistics-tooltip.png' });
+  await page.keyboard.press('Escape');
+  await page.getByText('Show the numbers behind the charts').click();
+  await expect(page.getByRole('table', { name: 'Numbers per day' }).getByRole('row')).toHaveCount(31);
+  await expect(page.getByRole('table', { name: 'Truck performance' })).toContainText('2 h 15 min');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export trucks (CSV)' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^statistics-trucks-\d{4}-\d\d-\d\d-to-/);
+  // 90 days are grouped into weeks.
+  await page.getByLabel('Period', { exact: true }).selectOption('Last 90 days');
+  await expect(page.getByRole('group', { name: /^Collection stops per week/ })).toBeVisible();
+  await page.getByLabel('Ward', { exact: true }).selectOption('Ward B');
+  await expect(page.getByText('No finished stops in this period.', { exact: false })).toBeVisible();
+  await expect(tiles).toContainText('Stops collected—');
+  await page.getByLabel('Period', { exact: true }).selectOption('Choose dates');
+  await expect(page.getByLabel('First day')).toBeVisible();
+});
+
+test('admin adds a person with a password, sets a new one, and changes permissions', async ({ page }) => {
   await page.goto('/users');
   await expect(page.locator('.topbar .who')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('cell', { name: 'Resident 01', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Add staff account', exact: true }).click();
+  await page.getByRole('button', { name: 'Add person', exact: true }).click();
   await page.getByLabel('Name / team').fill('Team 04');
-  await page.getByLabel('Email').fill('team04@safairoute.local');
-  await page.getByRole('button', { name: 'Create invitation' }).click();
-  await expect(page.getByRole('textbox', { name: 'Invitation link' })).toHaveValue(/\/invite\//);
-  await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('cell', { name: 'Team 04', exact: true })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'Invited', exact: true })).toBeVisible();
+  await page.getByLabel('Phone').fill('9812345678');
+  await page.getByLabel('Starting password').fill('team04-pass');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.locator('.toast')).toContainText('Account created for Team 04. They can sign in now.');
+  await expect(page.getByRole('row', { name: /Team 04/ })).toContainText('Active');
+  await page.getByRole('cell', { name: 'Team 04', exact: true }).click();
+  const created = page.getByRole('dialog', { name: 'Team 04' });
+  await created.getByRole('button', { name: 'Set new password' }).click();
+  await page.getByLabel('New password', { exact: true }).fill('another-pass');
+  await page.getByRole('button', { name: 'Set password' }).click();
+  await expect(page.locator('.toast')).toContainText('New password set for Team 04.');
+  await created.getByRole('button', { name: 'Close window' }).click();
   await page.getByRole('cell', { name: 'Resident 01', exact: true }).click();
   const detail = page.getByRole('dialog', { name: 'Resident 01' });
   await expect(detail).toBeVisible();
@@ -281,11 +327,14 @@ test('notification bell shows unread count and opens the report it is about', as
 
 test('keyboard dialog traps focus, cancels and returns focus', async ({ page }) => {
   await page.goto('/users');
-  const trigger = page.getByRole('button', { name: 'Add staff account', exact: true });
+  const trigger = page.getByRole('button', { name: 'Add person', exact: true });
   await trigger.click();
   await expect(page.getByLabel('Name / team')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('button', { name: 'Create invitation' })).toBeFocused();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Close window' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByRole('button', { name: 'Create account' })).toBeFocused();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Cancel' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(trigger).toBeFocused();
@@ -295,7 +344,7 @@ for (const viewport of [{ width: 768, height: 1024 }, { width: 390, height: 844 
   test(`responsive navigation and no page overflow at ${viewport.width}`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.goto('/');
-    for (const name of ['Home', 'Reports', 'Routes', 'Live trucks', 'Pickup schedule', 'People', 'Wards & zones']) {
+    for (const name of NAV) {
       if (viewport.width < 700) await page.getByRole('button', { name: 'Open menu' }).click();
       await page.getByRole('link', { name, exact: true }).click();
       await expect(page.getByRole('heading', { name, exact: true, level: 1 })).toBeVisible();
@@ -306,6 +355,7 @@ for (const viewport of [{ width: 768, height: 1024 }, { width: 390, height: 844 
 }
 
 test('pickup schedule: today on Home, add pickup days, cancel and put back a day', async ({ page }) => {
+  test.skip(!SHOW_PICKUP_SCHEDULE, 'Pickup schedules are hidden for now (src/features.ts)');
   await page.goto('/');
   const pickups = page.getByRole('region', { name: 'Pickups today and tomorrow' });
   await expect(pickups.getByText(/^Today, .* · 7–9 AM$/)).toBeVisible();

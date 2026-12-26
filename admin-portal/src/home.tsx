@@ -8,6 +8,7 @@ import { dayLabel } from './schedules';
 import { CATEGORY_LABEL, STATUS_LABEL } from './reports';
 import { ROUTE_STATUS } from './routes';
 import { VEHICLE_STATUS } from './fleet';
+import { SHOW_PICKUP_SCHEDULE } from './features';
 
 const POLL_MS = 15_000;
 type Data = { reports: ApiReport[] | null; routes: RouteSummary[] | null; vehicles: ApiVehicle[] | null; live: LiveVehicle[] | null; pickups: PickupOccurrence[] | null; zones: ApiZone[] | null };
@@ -33,7 +34,7 @@ export function HomePage({ me }: { me: ApiUser }) {
   const [error, setError] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const load = useCallback(async () => {
-    const [reports, routes, vehicles, live, pickups, zones] = await Promise.allSettled([reportsApi.list(), routesApi.list(), fleetApi.list(), trackingApi.live(), schedulesApi.calendar(2), zonesApi.list()]);
+    const [reports, routes, vehicles, live, pickups, zones] = await Promise.allSettled([reportsApi.list(), routesApi.list(), fleetApi.list(), trackingApi.live(), SHOW_PICKUP_SCHEDULE ? schedulesApi.calendar(2) : Promise.resolve([]), zonesApi.list()]);
     const value = <T,>(r: PromiseSettledResult<T>) => r.status === 'fulfilled' ? r.value : null;
     setData({ reports: value(reports), routes: value(routes), vehicles: value(vehicles), live: value(live), pickups: value(pickups), zones: value(zones) });
     const failed = [reports, routes, vehicles, live, pickups, zones].find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
@@ -124,7 +125,7 @@ export function HomePage({ me }: { me: ApiUser }) {
           </div>
         </section>
       </div>
-      <aside className="dash-side" aria-label="Trucks, pickups and reports">
+      <aside className="dash-side" aria-label={SHOW_PICKUP_SCHEDULE ? 'Trucks, pickups and reports' : 'Trucks and reports'}>
         <section className="card home-list" aria-labelledby="trucks-title">
           <div className="panel-head"><h2 id="trucks-title">Trucks</h2><Link to="/live?tab=trucks">All trucks</Link></div>
           <p className="muted small">{!vehicles ? (loading ? 'Loading…' : 'Vehicles could not load.') : `${plural(onRoad.length, 'truck')} on a route · ${liveCount} sharing location`}</p>
@@ -136,7 +137,7 @@ export function HomePage({ me }: { me: ApiUser }) {
             </button>
           </li>)}</ul>}
         </section>
-        <section className="card home-list home-pickups" aria-labelledby="pickups-title">
+        {SHOW_PICKUP_SCHEDULE && <section className="card home-list home-pickups" aria-labelledby="pickups-title">
           <div className="panel-head"><h2 id="pickups-title">Pickups today and tomorrow</h2><Link to="/schedule">Pickup schedule</Link></div>
           {!pickups ? <p className="muted">{loading ? 'Loading…' : 'The pickup schedule could not load.'}</p>
             : !pickups.length ? <p className="muted">No pickups today or tomorrow. <Link to="/schedule">Set pickup days</Link> so residents know when the truck comes.</p>
@@ -144,7 +145,7 @@ export function HomePage({ me }: { me: ApiUser }) {
               <span className="row-main"><strong>{dayLabel(o.date)} · {o.windowLabel}</strong><span className="muted">{zoneLabel(o.zone.code, o.zone.name)} · {o.wasteLabel}</span></span>
               <span className={`pill ${o.cancelled ? 'pill-attention' : 'pill-go'}`}>{o.cancelled ? 'Cancelled' : 'Scheduled'}</span>
             </Link></li>)}</ul>}
-        </section>
+        </section>}
         <section className="card home-list" aria-labelledby="urgent-title">
           <div className="panel-head"><h2 id="urgent-title">Open reports</h2><Link to="/reports">See all</Link></div>
           {!reports ? <p className="muted">{loading ? 'Loading…' : 'Reports could not load.'}</p>
