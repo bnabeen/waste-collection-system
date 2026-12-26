@@ -61,9 +61,9 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
   const areaOptions = areas.map(a => a.name);
   const areaIdFor = (name: string) => (name === ALL_WARDS ? null : areas.find(a => a.name === name)?.id ?? null);
 
-  async function run<T>(action: () => Promise<T>, success: string) {
+  async function run<T>(action: () => Promise<T>, success: string | ((result: T) => string)) {
     setSaving(true);
-    try { const result = await action(); setModal(null); notify(success); await load(); return result; }
+    try { const result = await action(); setModal(null); notify(typeof success === 'function' ? success(result) : success); await load(); return result; }
     catch (e) {
       notify(e instanceof ApiError && e.code === 'VERSION_CONFLICT' ? `${e.message}` : errorText(e));
       if (e instanceof ApiError && e.code === 'VERSION_CONFLICT') { setModal(null); await load(); }
@@ -118,7 +118,7 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
     if (target.status !== 'INVITED') fields.push({ name: 'status', label: 'Account status', value: statusLabel[target.status], options: ['Active', 'Suspended'] });
     setModal({
       title: `Edit permissions · ${target.displayName}`,
-      note: 'Changing role or area signs the person out so the new access applies.',
+      note: 'Changing role or ward signs the person out so the new access applies. A collector\u2019s truck moves to their new ward with them.',
       fields,
       submit: async values => {
         const role = roleByLabel[values.role];
@@ -128,9 +128,11 @@ export function UsersPage({ me, notify }: { me: ApiUser; notify: (text: string) 
         if (!accessChanged && nextStatus === target.status) { setModal(null); return; }
         await run(async () => {
           let version = target.version;
-          if (accessChanged) version = (await usersApi.updateAccess(target.id, { role, serviceAreaId, expectedVersion: version })).version;
+          let truckNote: string | null = null;
+          if (accessChanged) ({ user: { version }, truckNote } = await usersApi.updateAccess(target.id, { role, serviceAreaId, expectedVersion: version }));
           if (nextStatus !== target.status) await (nextStatus === 'SUSPENDED' ? usersApi.suspend(target.id, version) : usersApi.reactivate(target.id, version));
-        }, `Permissions updated for ${target.displayName}.`);
+          return truckNote;
+        }, truckNote => `Permissions updated for ${target.displayName}.${truckNote ? ` ${truckNote}` : ''}`);
       },
     });
   }

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mockApi } from './mockApi';
 import { SHOW_PICKUP_SCHEDULE } from '../src/features';
 
-const NAV = ['Home', 'Reports', 'Routes', 'Live trucks', ...(SHOW_PICKUP_SCHEDULE ? ['Pickup schedule'] : []), 'People', 'Wards & zones'];
+const NAV = ['Home', 'Reports', 'Routes', 'Live trucks', 'Statistics', ...(SHOW_PICKUP_SCHEDULE ? ['Pickup schedule'] : []), 'People', 'Wards & zones'];
 
 test.beforeEach(async ({ page }) => { await mockApi(page); });
 
@@ -88,8 +88,7 @@ test('reports load from the API and go through verify, assign and close', async 
 test('only built pages are listed and no sample data is shown', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Coming later')).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Analytics' })).toHaveCount(0);
-  await page.goto('/analytics');
+  await page.goto('/not-a-page');
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await page.goto('/routes');
   await page.getByRole('tab', { name: 'All routes' }).click();
@@ -205,9 +204,42 @@ test('live tracking lists the sharing vehicle and explains dropped GPS readings'
   await expect(panel).toContainText('Impossible jump (> 90 km/h) 1');
   await expect(panel).toContainText('Poor accuracy (> 30 m) 1');
   await expect(panel.getByRole('region', { name: /GPS track of Team 02 collector: 6 readings kept, 2 dropped; raw readings shown/ })).toBeVisible();
+  await expect(panel).toContainText('Path driven, matched to the roads');
+  await panel.getByLabel('Follow the roads').uncheck();
+  await expect(panel).toContainText('Path from the kept readings');
   await panel.getByLabel('Show rejected readings').uncheck();
   await expect(panel.getByRole('region', { name: /GPS track of Team 02 collector: 6 readings kept, 2 dropped; filtered track only/ })).toBeVisible();
   await expect(panel.getByLabel('Track period')).toHaveValue('1');
+});
+
+test('statistics: main numbers, charts with a table view, filters and export', async ({ page }) => {
+  await page.goto('/analytics');
+  const tiles = page.locator('.stat-tiles');
+  await expect(tiles).toContainText('Stops collected70%7 of 10 stops');
+  await expect(tiles).toContainText('Waste collected140.5 kg');
+  await expect(tiles).toContainText('Typical time: 26 h');
+  // The chart is readable with the keyboard.
+  const chart = page.getByRole('group', { name: /^Collection stops per day/ });
+  await chart.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.chart-tip')).toContainText('3 Collected');
+  await expect(page.locator('.chart-tip')).toContainText('1 Skipped by driver');
+  await page.screenshot({ path: 'test-results/screenshots/statistics-tooltip.png' });
+  await page.keyboard.press('Escape');
+  await page.getByText('Show the numbers behind the charts').click();
+  await expect(page.getByRole('table', { name: 'Numbers per day' }).getByRole('row')).toHaveCount(31);
+  await expect(page.getByRole('table', { name: 'Truck performance' })).toContainText('2 h 15 min');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export trucks (CSV)' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^statistics-trucks-\d{4}-\d\d-\d\d-to-/);
+  // 90 days are grouped into weeks.
+  await page.getByLabel('Period', { exact: true }).selectOption('Last 90 days');
+  await expect(page.getByRole('group', { name: /^Collection stops per week/ })).toBeVisible();
+  await page.getByLabel('Ward', { exact: true }).selectOption('Ward B');
+  await expect(page.getByText('No finished stops in this period.', { exact: false })).toBeVisible();
+  await expect(tiles).toContainText('Stops collected—');
+  await page.getByLabel('Period', { exact: true }).selectOption('Choose dates');
+  await expect(page.getByLabel('First day')).toBeVisible();
 });
 
 test('admin adds a person with a password, sets a new one, and changes permissions', async ({ page }) => {
@@ -299,7 +331,10 @@ test('keyboard dialog traps focus, cancels and returns focus', async ({ page }) 
   await trigger.click();
   await expect(page.getByLabel('Name / team')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Close window' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
   await expect(page.getByRole('button', { name: 'Create account' })).toBeFocused();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Cancel' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(trigger).toBeFocused();

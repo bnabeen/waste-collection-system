@@ -13,7 +13,7 @@ export default function CollectorTabsLayout() {
   const screenOptions = useTabBarScreenOptions();
   const role = useAppStore((s) => s.role);
   const unread = useAppStore((s) => s.unreadCount);
-  useNotificationsPolling(role === 'collector');
+  useNotificationsPolling('collector', role === 'collector');
   if (role !== 'collector') return <Redirect href="/" />;
 
   return (

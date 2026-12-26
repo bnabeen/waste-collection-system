@@ -270,6 +270,29 @@ def test_driver_works_through_the_route_and_citizens_see_collected(client, ctx):
     assert again["id"] == route["id"] and again["status"] == "COMPLETED"
 
 
+def test_staff_see_collected_and_skipped_stops_in_the_collection_log(client, ctx):
+    w = World(ctx, client)
+    w.request(100)
+    w.request(-300)
+    route = w.publish(w.plan())
+    first, second = w.get(route["id"])["stops"]
+    assert client.get(f"{API}/collection-log", headers=w.admin).json()["items"] == []
+    client.post(f"{API}/routes/{route['id']}/stops/{first['id']}/complete", headers=w.driver, json={"collectedKg": 22})
+    client.post(f"{API}/routes/{route['id']}/stops/{second['id']}/skip", headers=w.driver, json={"reason": "Gate locked"})
+
+    log = client.get(f"{API}/collection-log", headers=w.admin).json()["items"]
+    assert [e["status"] for e in log] == ["SKIPPED", "COMPLETED"]  # newest first
+    done = log[1]
+    assert done["collectedKg"] == 22 and done["route"]["reference"] == route["reference"]
+    assert done["vehicle"]["registrationNumber"] == w.vehicle["registrationNumber"] and done["driver"]["displayName"]
+    assert {r["reference"] for r in done["reports"]} == refs(first)
+    assert log[0]["note"] == "Gate locked"
+    assert client.get(f"{API}/collection-log?serviceAreaId={ctx.ward_b}", headers=w.admin).json()["items"] == []
+    sup_b = staff(ctx, client, "sup-b@test.local", "SUPERVISOR", ctx.ward_b)
+    assert client.get(f"{API}/collection-log", headers=sup_b).json()["items"] == []
+    assert client.get(f"{API}/collection-log", headers=w.driver).status_code == 403
+
+
 def test_other_people_cannot_see_or_drive_a_route(client, ctx):
     w = World(ctx, client)
     w.request(100)
@@ -496,3 +519,33 @@ def test_a_live_route_left_with_no_stops_after_re_planning_ends(client, ctx):
     after = w.get(route["id"])
     assert after["status"] == "COMPLETED" and not [s for s in after["stops"] if s["status"] == "PENDING"]
     assert client.get(f"{API}/routes/mine", headers=w.driver).json()["route"]["status"] == "COMPLETED"
+
+
+def test_a_collectors_truck_moves_with_them_to_their_new_ward(client, ctx):
+    w = World(ctx, client)
+    driver_id = w.user_id("driver@test.local")
+    version = client.get(f"{API}/users?role=COLLECTOR", headers=w.admin).json()["items"][0]["version"]
+    res = client.patch(f"{API}/users/{driver_id}/access", headers=w.admin, json={"role": "COLLECTOR", "serviceAreaId": ctx.ward_b, "expectedVersion": version})
+    assert res.status_code == 200, res.text
+    assert w.vehicle["registrationNumber"] in res.json()["truckNote"]
+    truck = client.get(f"{API}/vehicles/{w.vehicle['id']}", headers=w.admin).json()["vehicle"]
+    assert truck["serviceArea"]["name"] == "Ward B" and truck["driver"]["displayName"] == "driver@test.local"
+
+
+def test_a_collector_on_a_route_keeps_their_ward_until_it_ends(client, ctx):
+    w = World(ctx, client)
+    w.request(100)
+    w.publish(w.plan())
+    driver_id = w.user_id("driver@test.local")
+    version = client.get(f"{API}/users?role=COLLECTOR", headers=w.admin).json()["items"][0]["version"]
+    res = client.patch(f"{API}/users/{driver_id}/access", headers=w.admin, json={"role": "COLLECTOR", "serviceAreaId": ctx.ward_b, "expectedVersion": version})
+    assert res.status_code == 409 and res.json()["error"]["code"] == "ON_ROUTE"
+
+
+def test_a_driver_who_stops_being_a_collector_leaves_the_truck_without_a_driver(client, ctx):
+    w = World(ctx, client)
+    driver_id = w.user_id("driver@test.local")
+    version = client.get(f"{API}/users?role=COLLECTOR", headers=w.admin).json()["items"][0]["version"]
+    res = client.patch(f"{API}/users/{driver_id}/access", headers=w.admin, json={"role": "SUPERVISOR", "serviceAreaId": ctx.ward_a, "expectedVersion": version})
+    assert res.status_code == 200, res.text
+    assert client.get(f"{API}/vehicles/{w.vehicle['id']}", headers=w.admin).json()["vehicle"]["driver"] is None

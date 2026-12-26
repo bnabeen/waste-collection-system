@@ -74,7 +74,7 @@ export default function RouteScreen() {
         <>
           {error ? <Notice tone="warning" message={`Showing the last loaded route. ${error}`} /> : null}
           {latest && latest.revision > 1 && isLiveRoute(route) ? (
-            <Notice tone="info" message={`The office changed your route: ${latest.reasonLabel}. Follow the new order below.`} />
+            <Notice tone="info" message={`Your route changed: ${latest.reasonLabel}. Follow the new order below.`} />
           ) : null}
           {next ? <NextStopCard route={route} stop={next} position={sharing.position} /> : null}
           <LiveMap
@@ -104,6 +104,7 @@ export default function RouteScreen() {
               onPress={() => openStop(s.id)}
             />
           ))}
+          {isLiveRoute(route) ? <Button label="Report a problem on the road" variant="secondary" onPress={() => router.push('/collector/route/trouble')} /> : null}
           {!pending.length ? <EmptyState title="Route complete" message="All stops have been collected or reported." /> : null}
         </>
       ) : null}
