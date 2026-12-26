@@ -1,7 +1,56 @@
-# Local only: notes, docs, AI tool settings, report work
+# This repository holds code only.
+
+# Secrets and local settings (only the .env.example templates are shared)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
+*service-account*.json
+google-services.json
+GoogleService-Info.plist
+
+# Documents, notes and report work
 *.md
+*.doc
+*.docx
+~$*
+*.pdf
+*.ppt
+*.pptx
+*.xls
+*.xlsx
+*.drawio
+/diagrams/
+/report/
+
+# AI tool and editor settings
 .claude/
 skills-lock.json
-diagrams/
-report/
+.vscode/
+.idea/
+
+# Dependencies, build output and caches
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+
+# Local data, backups and system files
+backend/uploads/
+backend/osrm-data/
+*.bundle
+*.dump
 *.log
+.DS_Store
+Thumbs.db
